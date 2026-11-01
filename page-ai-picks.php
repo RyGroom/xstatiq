@@ -111,7 +111,7 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
         return out;
     })();
     function demoRecord(page) {
-        const per = 25, pages = Math.ceil(DEMO_ROWS.length / per), tally = k => {
+        const per = 10, pages = Math.ceil(DEMO_ROWS.length / per), tally = k => {
             const r = DEMO_ROWS.filter(x => x.kind === k);
             return { total: r.length + (k === 'pregame' ? 15 : 0), wins: r.filter(x => x.result === 'win').length,
                      losses: r.filter(x => x.result === 'loss').length, pending: k === 'pregame' ? 15 : 0 };

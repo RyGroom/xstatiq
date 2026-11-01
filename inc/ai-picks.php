@@ -201,7 +201,7 @@ function statsight_ai_picks_cards( string $sport ): array {
     return [ 'day' => $today, 'games' => array_values( $games ), 'waiting' => $pending ];
 }
 
-const STATSIGHT_AI_PICKS_PER_PAGE = 25;
+const STATSIGHT_AI_PICKS_PER_PAGE = 10;
 
 /** Record: totals per kind (pregame / halftime) and one page of graded picks, newest first. */
 function statsight_ai_picks_record( string $sport, int $page = 1 ): array {
