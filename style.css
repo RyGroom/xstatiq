@@ -10535,6 +10535,7 @@ ul.products li.product .button:hover {
 
 /* ── AI Picks (page-ai-picks.php) ─────────────────────────────────────────── */
 .aip-page { display: flex; flex-direction: column; gap: var(--spacing-lg); }
+#aip-body { display: flex; flex-direction: column; gap: var(--spacing-md); }
 .aip-preview { margin: 0; padding: var(--spacing-sm) var(--spacing-md); border: 1px dashed var(--color-border-hover);
     border-radius: var(--radius-md); color: var(--color-text-muted); font-size: 0.85rem; }
 .aip-views, .aip-windows { display: flex; gap: var(--spacing-xs); flex-wrap: wrap; }
