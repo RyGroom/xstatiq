@@ -122,7 +122,7 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
 
     function load() {
         clearTimeout(timer);
-        if (view === 'halftime') { renderHalftime(); return; }
+        if (view === 'halftime' && !['nba', 'nfl'].includes(sport)) { renderHalftime(); return; }
         if (DEMO) { view === 'record' ? renderRecord(demoRecord(recPage)) : renderPregame(DEMO_CARDS); return; }
         const url = `${statsightAiPicks.url}?action=statsight_ai_picks&sport=${encodeURIComponent(sport)}&view=${view}&page=${recPage}`;
         fetch(url, { credentials: 'same-origin' })
@@ -162,7 +162,9 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
         let html = `<div class="aip-day"><span class="aip-day__sport">${esc(label)}</span>
                     <span class="aip-day__meta">${esc(d.day || '')} · ${all.length} game${all.length === 1 ? '' : 's'}</span></div>`;
         if (!all.length) {
-            body.innerHTML = html + '<p class="aip-note">No games in the next 24 hours. Picks populate an hour before each game starts.</p>';
+            body.innerHTML = html + (view === 'halftime'
+                ? '<p class="aip-note">No games under way or later today. Halftime picks lock at the half of each game.</p>'
+                : '<p class="aip-note">No games in the next 24 hours. Picks populate an hour before each game starts.</p>');
             return;
         }
         all.forEach(g => {
@@ -174,6 +176,10 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
             html += `<section class="aip-game"><div class="aip-game__head">
                 <h2 class="aip-game__title">${esc(g.matchup || 'Game')}${score}</h2>
                 <span class="aip-game__status">${status}</span></div>`;
+            if (!g.locked && view === 'halftime') {
+                html += `<p class="aip-note">${g.started ? 'Under way. ' : ''}Five picks lock at halftime, from each player's first half and the live odds.</p></section>`;
+                return;
+            }
             if (!g.locked) {
                 const lockAt = Date.parse(String(g.start_utc).replace(' ', 'T') + 'Z') - 3600e3;
                 html += Date.now() < lockAt
@@ -183,7 +189,7 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
             }
             html += `<div class="aip-picks">${g.picks.map(p => `<div class="aip-pick"${p.reason ? ` title="${esc(p.reason)}"` : ''}>
                 <span class="aip-pick__player">${esc(p.player)}</span>
-                <span class="aip-pick__line">${SIDE_SHORT[p.side] || esc(p.side)} ${esc(p.line)} ${esc(p.market)} · ${esc(p.odds)}</span>
+                <span class="aip-pick__line">${SIDE_SHORT[p.side] || esc(p.side)} ${esc(p.line)} ${esc(p.market)} · ${esc(p.odds)}${p.half != null ? ` · ${esc(p.half)} at the half` : ''}</span>
                 ${pickFoot(p, g)}</div>`).join('')}</div></section>`;
         });
         body.innerHTML = html;
@@ -191,7 +197,7 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
     }
 
     function renderHalftime() {
-        body.innerHTML = '<p class="aip-note">Halftime picks are coming: five legs per game, locked at the half from each player\'s first half and the live odds.</p>';
+        body.innerHTML = '<p class="aip-note">Halftime picks cover NBA and NFL for now.</p>';
     }
 
     function renderRecord(d) {

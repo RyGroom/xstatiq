@@ -160,15 +160,20 @@ function statsight_ai_picks_box_stats( string $sport, string $cat, array $v ): a
     return [];
 }
 
-/** Pregame cards: today's and yesterday's locked games, plus games still waiting to lock in the next 24 hours. */
-function statsight_ai_picks_cards( string $sport ): array {
+const STATSIGHT_AI_PICKS_HALF_SPORTS = [ 'nba', 'nfl' ];   // sports the engine makes halftime picks for
+
+/**
+ * Cards for one kind ('pregame' or 'halftime'): locked games from the last 36 hours, plus games still waiting
+ * (pregame: starting in the next 24 hours; halftime: started recently or later today, not at the half yet).
+ */
+function statsight_ai_picks_cards( string $sport, string $kind = 'pregame' ): array {
     global $wpdb;
     $t     = 'statsight_ask_table';
     $now   = gmdate( 'Y-m-d H:i:s' );
     $since = gmdate( 'Y-m-d H:i:s', time() - 36 * HOUR_IN_SECONDS );
     $rows  = $wpdb->get_results( $wpdb->prepare(
         'SELECT p.game_id, p.slot, p.locked_at, p.start_utc, p.player_id, p.market, p.line, p.side, p.bookmaker,
-                p.price, p.model_prob, p.reason, p.actual, p.result, pl.name,
+                p.price, p.model_prob, p.reason, p.actual, p.result, p.game_state, pl.name,
                 COALESCE(s.home_team_id, g.home_team_id) home_id, COALESCE(s.away_team_id, g.away_team_id) away_id
          FROM ' . $t( 'ai_picks' ) . ' p
          LEFT JOIN ' . $t( 'players' ) . ' pl ON pl.player_id = p.player_id
@@ -176,7 +181,7 @@ function statsight_ai_picks_cards( string $sport ): array {
          LEFT JOIN ' . $t( 'games' ) . ' g ON g.game_id = p.game_id
          WHERE p.sport = %s AND p.kind = %s AND p.start_utc >= %s
          ORDER BY p.start_utc, p.game_id, p.slot',
-        $sport, 'pregame', $since
+        $sport, $kind, $since
     ) ) ?: [];
     $teams = statsight_ai_picks_teams( $sport );
     $team  = fn( $id ) => $teams[ (int) $id ] ?? '';
@@ -211,6 +216,7 @@ function statsight_ai_picks_cards( string $sport ): array {
             'actual' => null === $r->actual ? null : (float) $r->actual,
             'result' => $r->result,
             'now'    => null,
+            'half'   => 'halftime' === $kind ? ( json_decode( (string) $r->game_state, true )['cur'] ?? null ) : null,
         ];
     }
 
@@ -238,19 +244,21 @@ function statsight_ai_picks_cards( string $sport ): array {
     }
     unset( $g );
 
-    // games inside the next 24 hours that haven't locked yet
-    $waiting = $wpdb->get_results( $wpdb->prepare(
+    // games that haven't locked yet: pregame in the next 24 hours; halftime also those under way (not past the half)
+    $from    = 'halftime' === $kind ? gmdate( 'Y-m-d H:i:s', time() - 135 * MINUTE_IN_SECONDS ) : $now;
+    $waiting = 'halftime' === $kind && ! in_array( $sport, STATSIGHT_AI_PICKS_HALF_SPORTS, true ) ? [] : ( $wpdb->get_results( $wpdb->prepare(
         'SELECT s.game_id, s.start_utc, s.home_team_id, s.away_team_id FROM ' . $t( 'slate_games' ) . ' s
          WHERE s.sport = %s AND s.start_utc > %s AND s.start_utc <= %s
-           AND NOT EXISTS (SELECT 1 FROM ' . $t( 'ai_picks' ) . " p WHERE p.game_id = s.game_id AND p.kind = 'pregame')
-         ORDER BY s.start_utc",
-        $sport, $now, gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS )
-    ) ) ?: [];
+           AND NOT EXISTS (SELECT 1 FROM ' . $t( 'ai_picks' ) . ' p WHERE p.game_id = s.game_id AND p.kind = %s)
+         ORDER BY s.start_utc',
+        $sport, $from, gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ), $kind
+    ) ) ?: [] );
     $pending = array_map( fn( $w ) => [
         'game_id' => (int) $w->game_id,
         'matchup'   => trim( $team( $w->away_team_id ) . ' at ' . $team( $w->home_team_id ) ),
         'start'     => statsight_ai_picks_time( $w->start_utc ),
         'start_utc' => $w->start_utc,
+        'started'   => strtotime( $w->start_utc . ' UTC' ) <= time(),
         'locks'     => statsight_ai_picks_time( gmdate( 'Y-m-d H:i:s', strtotime( $w->start_utc . ' UTC' ) - HOUR_IN_SECONDS ) ),
     ], $waiting );
 
@@ -318,15 +326,15 @@ function statsight_ajax_ai_picks(): void {
     }
     $sport = sanitize_key( wp_unslash( $_REQUEST['sport'] ?? 'nba' ) );
     $sport = isset( STATSIGHT_AI_PICKS_SPORTS[ $sport ] ) ? $sport : 'nba';
-    $view  = ( $_REQUEST['view'] ?? '' ) === 'record' ? 'record' : 'pregame';
+    $view  = in_array( $_REQUEST['view'] ?? '', [ 'record', 'halftime' ], true ) ? $_REQUEST['view'] : 'pregame';
     if ( ! statsight_ai_picks_ready() ) {
         wp_send_json_success( [ 'ready' => false ] );
     }
     $page = max( 1, (int) ( $_REQUEST['page'] ?? 1 ) );
-    $key  = 'record' === $view ? "statsight_aip_record_{$sport}_{$page}" : "statsight_aip_pregame_{$sport}";
+    $key  = 'record' === $view ? "statsight_aip_record_{$sport}_{$page}" : "statsight_aip_{$view}_{$sport}";
     $data = get_transient( $key );
     if ( false === $data ) {
-        $data = 'record' === $view ? statsight_ai_picks_record( $sport, $page ) : statsight_ai_picks_cards( $sport );
+        $data = 'record' === $view ? statsight_ai_picks_record( $sport, $page ) : statsight_ai_picks_cards( $sport, $view );
         set_transient( $key, $data, 'record' === $view ? 10 * MINUTE_IN_SECONDS : 30 );
     }
     wp_send_json_success( [ 'ready' => true ] + $data );
