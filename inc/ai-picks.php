@@ -14,7 +14,6 @@ defined( 'ABSPATH' ) || exit;
 
 const STATSIGHT_AI_PICKS_SPORTS     = [ 'nba' => 'NBA', 'nfl' => 'NFL', 'mlb' => 'MLB' ];
 const STATSIGHT_AI_PICKS_LIVE       = [ 'nba' => 'basketball/nba' ];   // sports with live leg tracking so far
-const STATSIGHT_AI_PICKS_MIN_RECORD = 50;     // graded legs before a hit rate is shown as a percentage
 const STATSIGHT_AI_PICKS_MARKETS    = [ 'pts' => 'pts', 'reb' => 'reb', 'ast' => 'ast', 'fg3m' => '3PM', 'pra' => 'PRA' ];
 
 /** Whether the current visitor may see AI Picks (everyone once published; admins before that). */
@@ -202,58 +201,57 @@ function statsight_ai_picks_cards( string $sport ): array {
     return [ 'day' => $today, 'games' => array_values( $games ), 'waiting' => $pending ];
 }
 
-/** Hit rate, break-even rate, ROI and perfect cards per window, plus calibration over everything graded. */
-function statsight_ai_picks_record( string $sport ): array {
+const STATSIGHT_AI_PICKS_PER_PAGE = 25;
+
+/** Record: totals per kind (pregame / halftime) and one page of graded picks, newest first. */
+function statsight_ai_picks_record( string $sport, int $page = 1 ): array {
     global $wpdb;
-    $t       = statsight_ask_table( 'ai_picks' );
-    $windows = [ '7d' => 7, '30d' => 30, 'season' => 400 ];
-    $out     = [ 'min' => STATSIGHT_AI_PICKS_MIN_RECORD, 'windows' => [] ];
-    foreach ( $windows as $label => $days ) {
-        $since = wp_date( 'Y-m-d', time() - $days * DAY_IN_SECONDS, new DateTimeZone( 'America/New_York' ) );
-        $legs  = $wpdb->get_results( $wpdb->prepare(
-            "SELECT kind, SUM(result = 'win') w, SUM(result = 'loss') l, SUM(result = 'push') pu, SUM(result = 'void') v,
-                    AVG(CASE WHEN result IN ('win','loss') THEN 1 / price END) breakeven,
-                    AVG(CASE WHEN result = 'win' THEN price - 1 WHEN result = 'loss' THEN -1 END) roi
-             FROM $t WHERE sport = %s AND result IS NOT NULL AND game_date >= %s GROUP BY kind",
-            $sport, $since
-        ), OBJECT_K ) ?: [];
-        $cards = $wpdb->get_row( $wpdb->prepare(
-            "SELECT COUNT(*) cards, COALESCE(SUM(l = 0), 0) perfect FROM (
-                 SELECT game_id, SUM(result = 'win') w, SUM(result = 'loss') l, SUM(result IS NULL) o
-                 FROM $t WHERE sport = %s AND kind = 'pregame' AND game_date >= %s GROUP BY game_id
-                 HAVING o = 0 AND w + l > 0) x",
-            $sport, $since
-        ) );
-        $win = [];
-        foreach ( [ 'pregame', 'halftime' ] as $kind ) {
-            $r      = $legs[ $kind ] ?? null;
-            $graded = $r ? (int) $r->w + (int) $r->l : 0;
-            $win[ $kind ] = [
-                'wins'      => $r ? (int) $r->w : 0,
-                'losses'    => $r ? (int) $r->l : 0,
-                'pushes'    => $r ? (int) $r->pu : 0,
-                'voids'     => $r ? (int) $r->v : 0,
-                'graded'    => $graded,
-                'hit'       => $graded ? round( 100 * (int) $r->w / $graded, 1 ) : null,
-                'breakeven' => $graded ? round( 100 * (float) $r->breakeven, 1 ) : null,
-                'roi'       => $graded ? round( 100 * (float) $r->roi, 1 ) : null,
-                'units'     => $graded ? round( $graded * (float) $r->roi, 1 ) : null,
-            ];
-        }
-        $win['cards'] = [ 'graded' => (int) ( $cards->cards ?? 0 ), 'perfect' => (int) ( $cards->perfect ?? 0 ) ];
-        $out['windows'][ $label ] = $win;
-    }
-    $out['calibration'] = array_map( fn( $c ) => [
-        'bucket' => (int) $c->bucket,
-        'n'      => (int) $c->n,
-        'model'  => round( 100 * (float) $c->model, 1 ),
-        'hit'    => round( 100 * (float) $c->hit, 1 ),
-    ], $wpdb->get_results( $wpdb->prepare(
-        "SELECT LEAST(FLOOR(model_prob * 20) * 5, 95) bucket, COUNT(*) n, AVG(model_prob) model, AVG(result = 'win') hit
-         FROM $t WHERE sport = %s AND kind = 'pregame' AND result IN ('win','loss') GROUP BY bucket ORDER BY bucket",
+    $t      = 'statsight_ask_table';
+    $totals = [];
+    foreach ( $wpdb->get_results( $wpdb->prepare(
+        "SELECT kind, COUNT(*) total, SUM(result = 'win') w, SUM(result = 'loss') l, SUM(result IS NULL) pending
+         FROM " . $t( 'ai_picks' ) . ' WHERE sport = %s GROUP BY kind',
         $sport
-    ) ) ?: [] );
-    return $out;
+    ) ) ?: [] as $r ) {
+        $totals[ $r->kind ] = [ 'total' => (int) $r->total, 'wins' => (int) $r->w, 'losses' => (int) $r->l, 'pending' => (int) $r->pending ];
+    }
+    $blank  = [ 'total' => 0, 'wins' => 0, 'losses' => 0, 'pending' => 0 ];
+    $graded = (int) $wpdb->get_var( $wpdb->prepare(
+        'SELECT COUNT(*) FROM ' . $t( 'ai_picks' ) . ' WHERE sport = %s AND result IS NOT NULL', $sport
+    ) );
+    $pages  = max( 1, (int) ceil( $graded / STATSIGHT_AI_PICKS_PER_PAGE ) );
+    $page   = min( max( 1, $page ), $pages );
+    $rows   = $wpdb->get_results( $wpdb->prepare(
+        'SELECT p.game_date, p.kind, p.player_id, p.market, p.line, p.side, p.price, p.actual, p.result, pl.name,
+                COALESCE(s.home_team_id, g.home_team_id) home_id, COALESCE(s.away_team_id, g.away_team_id) away_id
+         FROM ' . $t( 'ai_picks' ) . ' p
+         LEFT JOIN ' . $t( 'players' ) . ' pl ON pl.player_id = p.player_id
+         LEFT JOIN ' . $t( 'slate_games' ) . ' s ON s.game_id = p.game_id
+         LEFT JOIN ' . $t( 'games' ) . ' g ON g.game_id = p.game_id
+         WHERE p.sport = %s AND p.result IS NOT NULL
+         ORDER BY p.game_date DESC, p.start_utc DESC, p.game_id, p.kind, p.slot
+         LIMIT %d OFFSET %d',
+        $sport, STATSIGHT_AI_PICKS_PER_PAGE, ( $page - 1 ) * STATSIGHT_AI_PICKS_PER_PAGE
+    ) ) ?: [];
+    $teams = statsight_ai_picks_teams( $sport );
+    $team  = fn( $id ) => $teams[ (int) $id ] ?? '';
+    return [
+        'totals' => [ 'pregame' => $totals['pregame'] ?? $blank, 'halftime' => $totals['halftime'] ?? $blank ],
+        'page'   => $page,
+        'pages'  => $pages,
+        'rows'   => array_map( fn( $r ) => [
+            'date'   => wp_date( 'M j', strtotime( $r->game_date . ' 12:00:00' ) ),
+            'game'   => trim( $team( $r->away_id ) . ' at ' . $team( $r->home_id ) ),
+            'player' => $r->name ?: 'Player ' . $r->player_id,
+            'side'   => $r->side,
+            'line'   => (float) $r->line,
+            'market' => statsight_ai_picks_market_label( $r->market ),
+            'odds'   => statsight_ask_american( (float) $r->price ),
+            'kind'   => $r->kind,
+            'actual' => null === $r->actual ? null : (float) $r->actual,
+            'result' => $r->result,
+        ], $rows ),
+    ];
 }
 
 /** AJAX: cards or record for one sport. Read-only and public once published, so no nonce (the page may be cached). */
@@ -267,10 +265,11 @@ function statsight_ajax_ai_picks(): void {
     if ( ! statsight_ai_picks_ready() ) {
         wp_send_json_success( [ 'ready' => false ] );
     }
-    $key  = "statsight_aip_{$view}_{$sport}";
+    $page = max( 1, (int) ( $_REQUEST['page'] ?? 1 ) );
+    $key  = 'record' === $view ? "statsight_aip_record_{$sport}_{$page}" : "statsight_aip_pregame_{$sport}";
     $data = get_transient( $key );
     if ( false === $data ) {
-        $data = 'record' === $view ? statsight_ai_picks_record( $sport ) : statsight_ai_picks_cards( $sport );
+        $data = 'record' === $view ? statsight_ai_picks_record( $sport, $page ) : statsight_ai_picks_cards( $sport );
         set_transient( $key, $data, 'record' === $view ? 10 * MINUTE_IN_SECONDS : 30 );
     }
     wp_send_json_success( [ 'ready' => true ] + $data );

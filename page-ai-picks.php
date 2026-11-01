@@ -66,7 +66,7 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
     let sport   = 'nba';
     let view    = 'pregame';
     let timer   = null;
-    let windowK = '30d';
+    let recPage = 1;
 
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -97,20 +97,34 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
         ],
         waiting: [ { matchup: 'Clippers at Warriors', start: '10:30 PM ET', start_utc: '2026-11-02 03:30:00', locks: '9:30 PM ET' } ],
     };
-    const W = (wins, losses, be, roi, perfect, cards) => ({ pregame: { wins, losses, pushes: 2, voids: 1, graded: wins + losses,
-        hit: Math.round(1000 * wins / (wins + losses)) / 10, breakeven: be, roi, units: Math.round((wins + losses) * roi / 10) / 10 },
-        halftime: { wins: 0, losses: 0, pushes: 0, voids: 0, graded: 0, hit: null, breakeven: null, roi: null, units: null },
-        cards: { graded: cards, perfect } });
-    const DEMO_RECORD = { min: 50,
-        windows: { '7d': W(41, 29, 53.1, 4.2, 2, 14), '30d': W(162, 128, 53.4, 3.1, 6, 58), season: W(162, 128, 53.4, 3.1, 6, 58) },
-        calibration: [ { bucket: 50, n: 84, model: 52.6, hit: 51.2 }, { bucket: 55, n: 121, model: 56.9, hit: 57.9 },
-                       { bucket: 60, n: 58, model: 61.8, hit: 60.3 }, { bucket: 65, n: 27, model: 66.4, hit: 70.4 } ] };
+    const DEMO_ROWS = (() => {
+        const games = ['Knicks at Heat', 'Bucks at Bulls', 'Suns at Nuggets', 'Hawks at Nets', 'Kings at Jazz', 'Spurs at Rockets'];
+        const legs  = [['Jalen Brunson', 'over', 6.5, 'ast'], ['Bam Adebayo', 'under', 18.5, 'pts'], ['Giannis Antetokounmpo', 'over', 11.5, 'reb'],
+                       ['Nikola Jokic', 'over', 9.5, 'ast'], ['Trae Young', 'under', 3.5, '3PM'], ['Victor Wembanyama', 'over', 24.5, 'pts']];
+        const out = [];
+        for (let i = 0; i < 64; i++) {
+            const [player, side, line, market] = legs[i % legs.length];
+            const win = (i * 7) % 10 < 6, actual = side === 'over' ? (win ? line + 2.5 : line - 1.5) : (win ? line - 2.5 : line + 1.5);
+            out.push({ date: `Oct ${31 - Math.floor(i / 8)}`, game: games[Math.floor(i / 5) % games.length], player, side, line, market,
+                       odds: i % 3 ? '-110' : '+102', kind: i % 4 === 3 ? 'halftime' : 'pregame', actual, result: win ? 'win' : 'loss' });
+        }
+        return out;
+    })();
+    function demoRecord(page) {
+        const per = 25, pages = Math.ceil(DEMO_ROWS.length / per), tally = k => {
+            const r = DEMO_ROWS.filter(x => x.kind === k);
+            return { total: r.length + (k === 'pregame' ? 15 : 0), wins: r.filter(x => x.result === 'win').length,
+                     losses: r.filter(x => x.result === 'loss').length, pending: k === 'pregame' ? 15 : 0 };
+        };
+        return { totals: { pregame: tally('pregame'), halftime: tally('halftime') }, page, pages,
+                 rows: DEMO_ROWS.slice((page - 1) * per, page * per) };
+    }
 
     function load() {
         clearTimeout(timer);
         if (view === 'halftime') { renderHalftime(); return; }
-        if (DEMO) { view === 'record' ? renderRecord(DEMO_RECORD) : renderPregame(DEMO_CARDS); return; }
-        const url = `${statsightAiPicks.url}?action=statsight_ai_picks&sport=${encodeURIComponent(sport)}&view=${view}`;
+        if (DEMO) { view === 'record' ? renderRecord(demoRecord(recPage)) : renderPregame(DEMO_CARDS); return; }
+        const url = `${statsightAiPicks.url}?action=statsight_ai_picks&sport=${encodeURIComponent(sport)}&view=${view}&page=${recPage}`;
         fetch(url, { credentials: 'same-origin' })
             .then(r => r.json())
             .then(res => {
@@ -177,40 +191,32 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
         body.innerHTML = '<p class="aip-note">Halftime picks are coming: five legs per game, locked at the half from each player\'s first half and the live odds.</p>';
     }
 
-    function tile(label, value, sub) {
-        return `<div class="aip-tile"><span class="aip-tile__label">${esc(label)}</span><span class="aip-tile__value">${value}</span>
-                <span class="aip-tile__sub">${sub}</span></div>`;
-    }
-
     function renderRecord(d) {
-        const w = d.windows[windowK], pre = w.pregame, min = d.min;
-        const pct = v => v === null ? '&ndash;' : `${v}%`;
-        const tabs = [['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['season', 'Season']].map(([k, l]) =>
-            `<button class="aip-window${k === windowK ? ' is-active' : ''}" data-window="${k}">${l}</button>`).join('');
-        let html = `<div class="aip-windows">${tabs}</div>`;
-        if (pre.graded < min) {
-            html += `<p class="aip-building">Building record: ${pre.graded} graded pregame leg${pre.graded === 1 ? '' : 's'} so far
-                (${pre.wins} hit, ${pre.losses} missed). Percentages appear after ${min}.</p>`;
-        } else {
-            const beat = pre.hit - pre.breakeven;
-            html += `<div class="aip-tiles">
-                ${tile('Leg hit rate', pct(pre.hit), `${pre.wins}&ndash;${pre.losses} on ${pre.graded} graded legs`)}
-                ${tile('Needed to break even', pct(pre.breakeven), `${beat >= 0 ? '+' : ''}${beat.toFixed(1)} pts vs. the odds`)}
-                ${tile('Return, flat 1 unit', `${pre.units >= 0 ? '+' : ''}${pre.units}u`, `${pre.roi >= 0 ? '+' : ''}${pre.roi}% ROI`)}
-                ${tile('Perfect cards', String(w.cards.perfect), `of ${w.cards.graded} games, every graded leg hit`)}
-            </div>`;
+        const t = d.totals, RES = { win: 'Hit', loss: 'Miss', push: 'Push', void: 'Void' };
+        const block = (name, x) => `<div class="aip-sum"><span class="aip-sum__name">${name}</span>
+            <div class="aip-sum__nums"><span><strong>${x.total}</strong> picks</span><span><strong>${x.wins}</strong> hit</span>
+            <span><strong>${x.losses}</strong> missed</span></div>
+            ${x.pending ? `<span class="aip-sum__note">${x.pending} still to be graded</span>` : ''}</div>`;
+        let html = `<div class="aip-sums">${block('Pregame', t.pregame)}${block('Live', t.halftime)}</div>`;
+        if (!d.rows.length) {
+            body.innerHTML = html + '<p class="aip-note">Graded picks will appear here the morning after each game.</p>';
+            return;
         }
-        if (d.calibration.length) {
-            html += `<h3 class="aip-sub">Does "70%" mean 70%?</h3><p class="aip-card__meta">Every graded pregame leg, grouped by the model's probability.</p>
-                <div class="aip-calib">${d.calibration.map(c => `<div class="aip-calib__row">
-                    <span class="aip-calib__label">${c.bucket}&ndash;${c.bucket + 5}%</span>
-                    <span class="aip-calib__track"><span class="aip-calib__model" style="left:${c.model}%"></span>
-                    <span class="aip-calib__hit" style="width:${c.hit}%"></span></span>
-                    <span class="aip-calib__num">${c.hit}% hit &middot; ${c.n}</span></div>`).join('')}</div>
-                <p class="aip-card__meta">Bar: how often legs in that group hit. Tick: what the model expected.</p>`;
+        html += `<div class="aip-table-wrap"><table class="aip-table"><thead><tr>
+            <th>Date</th><th>Game</th><th>Player</th><th>Pick</th><th>Type</th><th>Final</th><th>Result</th></tr></thead><tbody>
+            ${d.rows.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.game)}</td><td class="aip-table__player">${esc(r.player)}</td>
+                <td>${r.side === 'over' ? 'Over' : 'Under'} ${esc(r.line)} ${esc(r.market)} <span class="aip-table__odds">${esc(r.odds)}</span></td>
+                <td>${r.kind === 'halftime' ? 'Live' : 'Pregame'}</td><td>${r.actual === null ? '&ndash;' : esc(r.actual)}</td>
+                <td class="aip-table__res${r.result === 'win' ? ' is-hit' : ''}">${RES[r.result] || ''}</td></tr>`).join('')}
+            </tbody></table></div>`;
+        if (d.pages > 1) {
+            html += `<nav class="aip-pager" aria-label="Pages">
+                <button class="aip-pager__btn" data-go="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>Previous</button>
+                <span>Page ${d.page} of ${d.pages}</span>
+                <button class="aip-pager__btn" data-go="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>Next</button></nav>`;
         }
         body.innerHTML = html;
-        body.querySelectorAll('.aip-window').forEach(b => b.addEventListener('click', () => { windowK = b.dataset.window; renderRecord(d); }));
+        body.querySelectorAll('.aip-pager__btn').forEach(b => b.addEventListener('click', () => { recPage = Number(b.dataset.go); load(); }));
     }
 
     function tabs(selector, attr, set) {
@@ -220,8 +226,8 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
             load();
         }));
     }
-    tabs('.bv-sport-tab', 'sport', v => { sport = v; });
-    tabs('.aip-view', 'view', v => { view = v; });
+    tabs('.bv-sport-tab', 'sport', v => { sport = v; recPage = 1; });
+    tabs('.aip-view', 'view', v => { view = v; recPage = 1; });
     load();
 })();
 </script>

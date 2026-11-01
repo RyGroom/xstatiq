@@ -10574,17 +10574,22 @@ ul.products li.product .button:hover {
 }
 
 /* Record view */
-.aip-card__meta { margin: 2px 0 0; font-size: 0.8rem; color: #737373; }
-.aip-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-.aip-tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; background: #141414; border: 1px solid #262626; border-radius: 10px; }
-.aip-tile__label { font-size: 0.8rem; color: #737373; }
-.aip-tile__value { font-size: 1.6rem; font-weight: 700; color: #f5f5f5; }
-.aip-tile__sub { font-size: 0.8rem; color: #a3a3a3; }
-.aip-sub { margin: 16px 0 0; font-size: 1rem; color: #f5f5f5; }
-.aip-calib { display: flex; flex-direction: column; gap: 6px; }
-.aip-calib__row { display: grid; grid-template-columns: 72px 1fr 120px; align-items: center; gap: 8px; font-size: 0.8rem; }
-.aip-calib__label, .aip-calib__num { color: #a3a3a3; }
-.aip-calib__track { position: relative; height: 8px; border-radius: 4px; background: #262626; }
-.aip-calib__hit { display: block; height: 100%; border-radius: 4px; background: #22c55e; }
-.aip-calib__model { position: absolute; top: -3px; width: 2px; height: 14px; background: #f5f5f5; }
-@media (max-width: 600px) { .aip-calib__row { grid-template-columns: 60px 1fr; } .aip-calib__num { grid-column: 2; } }
+.aip-sums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.aip-sum { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: #141414; border: 1px solid #262626; border-radius: 10px; }
+.aip-sum__name { font-size: 0.875rem; font-weight: 600; color: #f5f5f5; }
+.aip-sum__nums { display: flex; gap: 24px; flex-wrap: wrap; font-size: 0.875rem; color: #a3a3a3; }
+.aip-sum__nums strong { font-size: 1.5rem; font-weight: 700; color: #f5f5f5; margin-right: 4px; }
+.aip-sum__note { font-size: 0.75rem; color: #737373; }
+.aip-table-wrap { overflow-x: auto; border: 1px solid #262626; border-radius: 10px; }
+.aip-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.aip-table th { padding: 10px 14px; text-align: left; font-weight: 500; color: #737373; border-bottom: 1px solid #262626; white-space: nowrap; }
+.aip-table td { padding: 10px 14px; color: #a3a3a3; border-bottom: 1px solid #1f1f1f; white-space: nowrap; }
+.aip-table tr:last-child td { border-bottom: 0; }
+.aip-table__player { color: #f5f5f5; font-weight: 600; }
+.aip-table__odds { margin-left: 6px; color: #737373; }
+.aip-table__res { color: #737373; }
+.aip-table__res.is-hit { color: #f5f5f5; font-weight: 600; }
+.aip-pager { display: flex; justify-content: center; align-items: center; gap: 16px; font-size: 0.8125rem; color: #a3a3a3; }
+.aip-pager__btn { padding: 6px 14px; border: 1px solid #262626; border-radius: 999px; background: none; color: #f5f5f5; font: inherit; cursor: pointer; }
+.aip-pager__btn:disabled { color: #525252; cursor: default; }
+@media (max-width: 640px) { .aip-sums { grid-template-columns: 1fr; } }
