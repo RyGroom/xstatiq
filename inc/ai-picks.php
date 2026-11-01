@@ -13,8 +13,22 @@
 defined( 'ABSPATH' ) || exit;
 
 const STATSIGHT_AI_PICKS_SPORTS     = [ 'nba' => 'NBA', 'nfl' => 'NFL', 'mlb' => 'MLB' ];
-const STATSIGHT_AI_PICKS_LIVE       = [ 'nba' => 'basketball/nba' ];   // sports with live leg tracking so far
-const STATSIGHT_AI_PICKS_MARKETS    = [ 'pts' => 'pts', 'reb' => 'reb', 'ast' => 'ast', 'fg3m' => '3PM', 'pra' => 'PRA' ];
+const STATSIGHT_AI_PICKS_LIVE       = [ 'nba' => 'basketball/nba', 'nfl' => 'football/nfl', 'mlb' => 'baseball/mlb' ];   // ESPN paths for live tracking
+const STATSIGHT_AI_PICKS_MARKETS    = [
+    'pts' => 'pts', 'reb' => 'reb', 'ast' => 'ast', 'fg3m' => '3PM', 'pra' => 'PRA',                       // NBA
+    'pass_yds' => 'pass yds', 'pass_td' => 'pass TDs', 'pass_att' => 'pass att', 'pass_cmp' => 'completions',
+    'rush_yds' => 'rush yds', 'rush_att' => 'rush att', 'rec' => 'receptions', 'rec_yds' => 'rec yds',
+    'td' => 'anytime TD',                                                                                   // NFL
+    'hits' => 'hits', 'tb' => 'total bases', 'hr' => 'HR', 'rbi' => 'RBI', 'runs' => 'runs', 'hrr' => 'H+R+RBI',
+    'p_k' => 'strikeouts', 'p_outs' => 'outs', 'p_h' => 'hits allowed', 'p_er' => 'earned runs',            // MLB
+];
+/** Stats tracked live per sport; a player seen in the box score starts at 0 for each. MLB total bases needs
+ *  ESPN's doubles/triples notes, so it shows up at the nightly grade instead of live. */
+const STATSIGHT_AI_PICKS_LIVE_STATS = [
+    'nba' => [ 'pts', 'reb', 'ast', 'fg3m', 'pra' ],
+    'nfl' => [ 'pass_yds', 'pass_td', 'pass_att', 'pass_cmp', 'rush_yds', 'rush_att', 'rec', 'rec_yds', 'td' ],
+    'mlb' => [ 'hits', 'hr', 'rbi', 'runs', 'hrr', 'p_k', 'p_outs', 'p_h', 'p_er' ],
+];
 
 /** Whether the current visitor may see AI Picks (everyone once published; admins before that). */
 function statsight_ai_picks_visible(): bool {
@@ -77,30 +91,73 @@ function statsight_ai_picks_espn_box( string $sport, int $game_id ): ?array {
     }
     $players = [];
     foreach ( $data['boxscore']['players'] ?? [] as $team ) {
-        $st   = $team['statistics'][0] ?? [];
-        $keys = $st['keys'] ?? [];
-        foreach ( $st['athletes'] ?? [] as $a ) {
-            $id = (int) ( $a['athlete']['id'] ?? 0 );
-            if ( ! $id ) {
-                continue;
+        foreach ( $team['statistics'] ?? [] as $st ) {
+            $keys = $st['keys'] ?? [];
+            $cat  = (string) ( $st['type'] ?? $st['name'] ?? '' );
+            foreach ( $st['athletes'] ?? [] as $a ) {
+                $id    = (int) ( $a['athlete']['id'] ?? 0 );
+                $stats = $a['stats'] ?? [];
+                $n     = min( count( $keys ), count( $stats ) );
+                if ( ! $id || ! $n ) {
+                    continue;
+                }
+                $v              = array_combine( array_slice( $keys, 0, $n ), array_slice( $stats, 0, $n ) );
+                $players[ $id ] = array_merge( $players[ $id ] ?? [], statsight_ai_picks_box_stats( $sport, $cat, $v ) );
             }
-            $v    = array_combine( array_slice( $keys, 0, count( $a['stats'] ?? [] ) ), $a['stats'] ?? [] ) ?: [];
-            $made = explode( '-', (string) ( $v['threePointFieldGoalsMade-threePointFieldGoalsAttempted'] ?? '0-0' ) );
-            $players[ $id ] = [
-                'pts'  => (int) ( $v['points'] ?? 0 ),
-                'reb'  => (int) ( $v['rebounds'] ?? 0 ),
-                'ast'  => (int) ( $v['assists'] ?? 0 ),
-                'fg3m' => (int) ( $made[0] ?? 0 ),
-            ];
-            $players[ $id ]['pra'] = $players[ $id ]['pts'] + $players[ $id ]['reb'] + $players[ $id ]['ast'];
         }
     }
+    $zero = array_fill_keys( STATSIGHT_AI_PICKS_LIVE_STATS[ $sport ] ?? [], 0 );
+    foreach ( $players as &$p ) {
+        if ( 'nba' === $sport ) {
+            $p['pra'] = ( $p['pts'] ?? 0 ) + ( $p['reb'] ?? 0 ) + ( $p['ast'] ?? 0 );
+        } elseif ( 'nfl' === $sport ) {
+            $p['td'] = ( $p['rush_td'] ?? 0 ) + ( $p['rec_td'] ?? 0 );
+        } elseif ( 'mlb' === $sport && isset( $p['hits'] ) ) {
+            $p['hrr'] = $p['hits'] + $p['runs'] + $p['rbi'];
+        }
+        // MLB batters and pitchers are separate groups, so only fill zeros within the group the player is in
+        $p += 'mlb' === $sport ? [] : $zero;
+    }
+    unset( $p );
     return [
         'state'   => (string) ( $status['state'] ?? '' ),          // pre | in | post
         'detail'  => (string) ( $status['shortDetail'] ?? '' ),    // e.g. "Q3 6:12", "Halftime", "Final"
         'score'   => isset( $score['away'], $score['home'] ) && '' !== $score['away'] ? $score['away'] . ' – ' . $score['home'] : '',
         'players' => $players,
     ];
+}
+
+/** One ESPN box-score stat group ($cat: e.g. "passing", "batting") for one player, as engine market keys. */
+function statsight_ai_picks_box_stats( string $sport, string $cat, array $v ): array {
+    $n = fn( $k ) => (int) ( $v[ $k ] ?? 0 );
+    if ( 'nba' === $sport ) {
+        $made = explode( '-', (string) ( $v['threePointFieldGoalsMade-threePointFieldGoalsAttempted'] ?? '0-0' ) );
+        return [ 'pts' => $n( 'points' ), 'reb' => $n( 'rebounds' ), 'ast' => $n( 'assists' ), 'fg3m' => (int) $made[0] ];
+    }
+    if ( 'nfl' === $sport ) {
+        switch ( $cat ) {
+            case 'passing':
+                $ca = explode( '/', (string) ( $v['completions/passingAttempts'] ?? '0/0' ) );
+                return [ 'pass_cmp' => (int) $ca[0], 'pass_att' => (int) ( $ca[1] ?? 0 ),
+                         'pass_yds' => $n( 'passingYards' ), 'pass_td' => $n( 'passingTouchdowns' ) ];
+            case 'rushing':
+                return [ 'rush_att' => $n( 'rushingAttempts' ), 'rush_yds' => $n( 'rushingYards' ), 'rush_td' => $n( 'rushingTouchdowns' ) ];
+            case 'receiving':
+                return [ 'rec' => $n( 'receptions' ), 'rec_yds' => $n( 'receivingYards' ), 'rec_td' => $n( 'receivingTouchdowns' ) ];
+        }
+        return [];
+    }
+    if ( 'mlb' === $sport ) {
+        if ( 'batting' === $cat ) {
+            return [ 'hits' => $n( 'hits' ), 'runs' => $n( 'runs' ), 'rbi' => $n( 'RBIs' ), 'hr' => $n( 'homeRuns' ) ];
+        }
+        if ( 'pitching' === $cat ) {
+            $ip = explode( '.', (string) ( $v['fullInnings.partInnings'] ?? '0' ) );
+            return [ 'p_outs' => (int) $ip[0] * 3 + (int) ( $ip[1] ?? 0 ), 'p_h' => $n( 'hits' ),
+                     'p_er' => $n( 'earnedRuns' ), 'p_k' => $n( 'strikeouts' ) ];
+        }
+    }
+    return [];
 }
 
 /** Pregame cards: today's and yesterday's locked games, plus games still waiting to lock in the next 24 hours. */
