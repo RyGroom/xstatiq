@@ -19,6 +19,9 @@ get_header();
             <h1 class="bv-page-title">&#10022; Ask AI</h1>
             <p class="bv-page-subtitle">Ask about a player, a matchup, an injury or tonight&rsquo;s best value. It digs through game logs,
                 live odds at every book, the model&rsquo;s projections and its track record, then gives you a straight answer with the numbers behind it.</p>
+            <?php if ( function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible() ) : ?>
+                <p class="bv-page-subtitle"><a href="<?php echo esc_url( home_url( '/ai-picks/' ) ); ?>">See the AI&rsquo;s locked picks and track record &rarr;</a></p>
+            <?php endif; ?>
         </div>
     </div>
 

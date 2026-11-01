@@ -48,6 +48,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 'ask'        => 'Ask AI',
                 'watchlist'  => 'Watchlist',
             ];
+            if ( function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible() ) {
+                // free page, so no plan tag: sits next to Ask AI
+                $nav_links = array_slice( $nav_links, 0, 2, true ) + [ 'ai-picks' => 'AI Picks' ] + array_slice( $nav_links, 2, null, true );
+            }
             if ( is_user_logged_in() ) {
                 $nav_links['community'] = 'Community';
             } else {

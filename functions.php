@@ -11014,3 +11014,6 @@ add_action( 'template_redirect', function (): void {
 
 // Ask AI: the analyst page and its tools.
 require_once __DIR__ . '/inc/ask-ai.php';
+
+// AI Picks: the model's locked picks per game and its graded record (free; inc/ai-picks.php).
+require_once __DIR__ . '/inc/ai-picks.php';
