@@ -175,7 +175,10 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
                 <h2 class="aip-game__title">${esc(g.matchup || 'Game')}${score}</h2>
                 <span class="aip-game__status">${status}</span></div>`;
             if (!g.locked) {
-                html += `<p class="aip-note">Picks populate an hour before the game starts, at ${esc(g.locks)}.</p></section>`;
+                const lockAt = Date.parse(String(g.start_utc).replace(' ', 'T') + 'Z') - 3600e3;
+                html += Date.now() < lockAt
+                    ? `<p class="aip-note">Picks populate an hour before the game starts, at ${esc(g.locks)}.</p></section>`
+                    : '<p class="aip-note">Picks lock once five qualify, or with the best that do by 15 minutes before the start.</p></section>';
                 return;
             }
             html += `<div class="aip-picks">${g.picks.map(p => `<div class="aip-pick"${p.reason ? ` title="${esc(p.reason)}"` : ''}>
