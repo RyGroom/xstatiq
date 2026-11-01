@@ -69,8 +69,6 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
     let windowK = '30d';
 
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const SIDE = { over: 'Over', under: 'Under' };
-    const RESULT = { win: 'Hit', loss: 'Miss', push: 'Push', void: 'Void' };
 
     function load() {
         clearTimeout(timer);
@@ -86,62 +84,60 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
             .catch(() => { body.innerHTML = '<p class="aip-empty">Could not load picks. Try again in a minute.</p>'; });
     }
 
-    function legStatus(p, state) {
+    const SIDE_SHORT = { over: 'Over', under: 'Under' };
+
+    function pickFoot(p, g) {
         if (p.result) {
-            const act = p.actual === null ? '' : ` &middot; ${esc(p.actual)}`;
-            return `<span class="aip-chip aip-chip--${p.result}">${RESULT[p.result]}${act}</span>`;
+            const label = { win: 'Hit', loss: 'Miss', push: 'Push', void: 'Void' }[p.result];
+            const fin   = p.actual === null ? '' : `Final ${esc(p.actual)} · `;
+            return `<span class="aip-pick__foot${p.result === 'win' ? ' is-strong' : ''}">${fin}${label}</span>`;
         }
-        if (p.now !== null && state === 'in') {
-            const over = p.side === 'over';
-            const done = over ? p.now > p.line : false;
+        if (g.state === 'in' || g.state === 'post') {
+            if (p.now === null) return `<span class="aip-pick__foot">Not in the box score yet</span>`;
             const pct  = Math.max(0, Math.min(100, Math.round(100 * p.now / p.line)));
-            return `<span class="aip-live${done ? ' is-hit' : ''}"><span class="aip-live__num">${esc(p.now)} / ${esc(p.line)}</span>`
-                 + `<span class="aip-live__bar"><span style="width:${pct}%"></span></span></span>`;
+            const done = p.side === 'over' && p.now > p.line;
+            const tail = g.state === 'post' ? ' · grading overnight' : (done ? ' · hit' : '');
+            return `<div class="aip-pick__bar"><span style="width:${pct}%"></span></div>
+                    <span class="aip-pick__foot"><strong>${esc(p.now)}</strong> / ${esc(p.line)}${tail}</span>`;
         }
-        if (p.now !== null && state === 'post') {
-            return `<span class="aip-chip">Final ${esc(p.now)} &middot; grading tonight</span>`;
-        }
-        return `<span class="aip-prob">${esc(p.prob)}%</span>`;
+        return `<span class="aip-pick__foot"><strong>${esc(p.prob)}%</strong> to hit</span>`;
     }
 
     function renderPregame(d) {
-        const games = d.games || [], waiting = d.waiting || [];
-        if (!games.length && !waiting.length) {
-            body.innerHTML = '<p class="aip-empty">No games in the next 24 hours. Picks appear an hour before tip.</p>';
+        const tab   = document.querySelector('.bv-sport-tab.is-active');
+        const label = tab ? tab.textContent.trim() : sport.toUpperCase();
+        const all   = [...(d.games || []).map(g => ({ ...g, locked: true })), ...(d.waiting || []).map(w => ({ ...w, locked: false }))]
+                        .sort((x, y) => String(x.start_utc).localeCompare(String(y.start_utc)));
+        let html = `<div class="aip-day"><span class="aip-day__sport">${esc(label)}</span>
+                    <span class="aip-day__meta">${esc(d.day || '')} · ${all.length} game${all.length === 1 ? '' : 's'}</span></div>`;
+        if (!all.length) {
+            body.innerHTML = html + '<p class="aip-note">No games in the next 24 hours. Picks populate an hour before each game starts.</p>';
             return;
         }
-        let html = '';
-        games.forEach(g => {
-            const graded = g.picks.filter(p => p.result === 'win' || p.result === 'loss');
-            const hits   = graded.filter(p => p.result === 'win').length;
-            const status = g.state === 'in' ? `<span class="aip-state aip-state--live">Live &middot; ${esc(g.detail)}</span>`
-                         : graded.length ? `<span class="aip-state">${hits} of ${graded.length} hit</span>`
-                         : g.state === 'post' ? '<span class="aip-state">Final &middot; grading tonight</span>'
-                         : `<span class="aip-state">Tip ${esc(g.start)}</span>`;
-            html += `<section class="aip-card">
-                <header class="aip-card__head"><div><h2 class="aip-card__title">${esc(g.matchup || 'Game')}</h2>
-                <p class="aip-card__meta">Locked ${esc(g.locked)}</p></div>${status}</header>
-                <ol class="aip-legs">${g.picks.map(p => `<li class="aip-leg">
-                    <div class="aip-leg__main"><span class="aip-leg__player">${esc(p.player)}</span>
-                        <span class="aip-leg__pick">${SIDE[p.side] || esc(p.side)} ${esc(p.line)} ${esc(p.market)}
-                        <span class="aip-leg__odds">${esc(p.odds)} &middot; ${esc(p.book)}</span></span>
-                        ${p.reason ? `<p class="aip-leg__why">${esc(p.reason)}</p>` : ''}</div>
-                    <div class="aip-leg__status">${legStatus(p, g.state)}</div></li>`).join('')}</ol></section>`;
-        });
-        waiting.forEach(w => {
-            html += `<section class="aip-card aip-card--waiting"><header class="aip-card__head"><div>
-                <h2 class="aip-card__title">${esc(w.matchup || 'Game')}</h2><p class="aip-card__meta">Tip ${esc(w.start)}</p></div>
-                <span class="aip-state">Picks lock ${esc(w.locks)}</span></header></section>`;
+        all.forEach(g => {
+            const score  = g.score ? ` <span class="aip-game__score">${esc(g.score)}</span>` : '';
+            const status = !g.locked ? esc(g.start)
+                         : g.state === 'in'   ? `<span class="aip-live-dot"></span>Live · ${esc(g.detail)}`
+                         : g.state === 'post' ? 'Final'
+                         : esc(g.start);
+            html += `<section class="aip-game"><div class="aip-game__head">
+                <h2 class="aip-game__title">${esc(g.matchup || 'Game')}${score}</h2>
+                <span class="aip-game__status">${status}</span></div>`;
+            if (!g.locked) {
+                html += `<p class="aip-note">Picks populate an hour before the game starts, at ${esc(g.locks)}.</p></section>`;
+                return;
+            }
+            html += `<div class="aip-picks">${g.picks.map(p => `<div class="aip-pick"${p.reason ? ` title="${esc(p.reason)}"` : ''}>
+                <span class="aip-pick__player">${esc(p.player)}</span>
+                <span class="aip-pick__line">${SIDE_SHORT[p.side] || esc(p.side)} ${esc(p.line)} ${esc(p.market)} · ${esc(p.odds)}</span>
+                ${pickFoot(p, g)}</div>`).join('')}</div></section>`;
         });
         body.innerHTML = html;
-        if (games.some(g => g.state === 'in')) timer = setTimeout(load, 60000);
+        if (all.some(g => g.locked && g.state === 'in')) timer = setTimeout(load, 60000);
     }
 
     function renderHalftime() {
-        body.innerHTML = `<section class="aip-card aip-card--waiting"><header class="aip-card__head"><div>
-            <h2 class="aip-card__title">Halftime picks are coming</h2>
-            <p class="aip-card__meta">Five legs locked at the half, using each player's first half and the live odds. Pregame picks come first.</p>
-            </div></header></section>`;
+        body.innerHTML = '<p class="aip-note">Halftime picks are coming: five legs per game, locked at the half from each player\'s first half and the live odds.</p>';
     }
 
     function tile(label, value, sub) {

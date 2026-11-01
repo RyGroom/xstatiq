@@ -15,9 +15,7 @@ defined( 'ABSPATH' ) || exit;
 const STATSIGHT_AI_PICKS_SPORTS     = [ 'nba' => 'NBA', 'nfl' => 'NFL', 'mlb' => 'MLB' ];
 const STATSIGHT_AI_PICKS_LIVE       = [ 'nba' => 'basketball/nba' ];   // sports with live leg tracking so far
 const STATSIGHT_AI_PICKS_MIN_RECORD = 50;     // graded legs before a hit rate is shown as a percentage
-const STATSIGHT_AI_PICKS_MARKETS    = [
-    'pts' => 'Points', 'reb' => 'Rebounds', 'ast' => 'Assists', 'fg3m' => '3-Pointers', 'pra' => 'Pts + Reb + Ast',
-];
+const STATSIGHT_AI_PICKS_MARKETS    = [ 'pts' => 'pts', 'reb' => 'reb', 'ast' => 'ast', 'fg3m' => '3PM', 'pra' => 'PRA' ];
 
 /** Whether the current visitor may see AI Picks (everyone once published; admins before that). */
 function statsight_ai_picks_visible(): bool {
@@ -25,7 +23,7 @@ function statsight_ai_picks_visible(): bool {
 }
 
 function statsight_ai_picks_market_label( string $market ): string {
-    return STATSIGHT_AI_PICKS_MARKETS[ $market ] ?? ucwords( str_replace( '_', ' ', $market ) );
+    return STATSIGHT_AI_PICKS_MARKETS[ $market ] ?? str_replace( '_', ' ', $market );
 }
 
 /** True once the engine has created ai_picks (the first lock-picks run). */
@@ -35,9 +33,22 @@ function statsight_ai_picks_ready(): bool {
     return (bool) $wpdb->get_var( "SHOW TABLES$from LIKE 'ai_picks'" );
 }
 
-/** A team_id => abbreviation map for one sport. */
+/** A team_id => nickname map for one sport ("Celtics"), falling back to the abbreviation. */
 function statsight_ai_picks_teams( string $sport ): array {
-    return function_exists( 'statsight_ask_team_abbr' ) ? statsight_ask_team_abbr( $sport ) : [];
+    global $wpdb;
+    $rows = $wpdb->get_results( $wpdb->prepare(
+        'SELECT team_id, COALESCE(NULLIF(nickname, \'\'), abbr) label FROM ' . statsight_ask_table( 'teams' ) . ' WHERE sport = %s', $sport
+    ) ) ?: [];
+    return array_column( array_map( fn( $r ) => [ (int) $r->team_id, $r->label ], $rows ), 1, 0 );
+}
+
+/** A UTC timestamp as a short Eastern time, e.g. "9:00 PM ET". */
+function statsight_ai_picks_time( string $utc ): string {
+    try {
+        return ( new DateTime( $utc, new DateTimeZone( 'UTC' ) ) )->setTimezone( new DateTimeZone( 'America/New_York' ) )->format( 'g:i A' ) . ' ET';
+    } catch ( Exception $e ) {
+        return '';
+    }
 }
 
 /**
@@ -61,6 +72,10 @@ function statsight_ai_picks_espn_box( string $sport, int $game_id ): ?array {
         return null;
     }
     $status  = $data['header']['competitions'][0]['status']['type'] ?? [];
+    $score   = [];
+    foreach ( $data['header']['competitions'][0]['competitors'] ?? [] as $c ) {
+        $score[ $c['homeAway'] ?? '' ] = (string) ( $c['score'] ?? '' );
+    }
     $players = [];
     foreach ( $data['boxscore']['players'] ?? [] as $team ) {
         $st   = $team['statistics'][0] ?? [];
@@ -84,6 +99,7 @@ function statsight_ai_picks_espn_box( string $sport, int $game_id ): ?array {
     return [
         'state'   => (string) ( $status['state'] ?? '' ),          // pre | in | post
         'detail'  => (string) ( $status['shortDetail'] ?? '' ),    // e.g. "Q3 6:12", "Halftime", "Final"
+        'score'   => isset( $score['away'], $score['home'] ) && '' !== $score['away'] ? $score['away'] . ' – ' . $score['home'] : '',
         'players' => $players,
     ];
 }
@@ -114,9 +130,10 @@ function statsight_ai_picks_cards( string $sport ): array {
         if ( ! isset( $games[ $gid ] ) ) {
             $games[ $gid ] = [
                 'game_id'   => $gid,
-                'matchup'   => trim( $team( $r->away_id ) . ' @ ' . $team( $r->home_id ), ' @' ),
-                'start'     => statsight_ask_et( $r->start_utc ),
-                'locked'    => statsight_ask_et( $r->locked_at ),
+                'matchup'   => trim( $team( $r->away_id ) . ' at ' . $team( $r->home_id ) ),
+                'start'     => statsight_ai_picks_time( $r->start_utc ),
+                'start_utc' => $r->start_utc,
+                'score'     => '',
                 'started'   => strtotime( $r->start_utc . ' UTC' ) <= time(),
                 'state'     => 'pre',
                 'detail'    => '',
@@ -155,6 +172,7 @@ function statsight_ai_picks_cards( string $sport ): array {
         }
         $g['state']  = $box['state'] ?: 'in';
         $g['detail'] = $box['detail'];
+        $g['score']  = $box['score'];
         foreach ( $g['picks'] as &$p ) {
             if ( null === $p['result'] && isset( $box['players'][ $p['pid'] ][ $p['mkey'] ] ) ) {
                 $p['now'] = $box['players'][ $p['pid'] ][ $p['mkey'] ];
@@ -174,12 +192,14 @@ function statsight_ai_picks_cards( string $sport ): array {
     ) ) ?: [];
     $pending = array_map( fn( $w ) => [
         'game_id' => (int) $w->game_id,
-        'matchup' => trim( $team( $w->away_team_id ) . ' @ ' . $team( $w->home_team_id ), ' @' ),
-        'start'   => statsight_ask_et( $w->start_utc ),
-        'locks'   => statsight_ask_et( gmdate( 'Y-m-d H:i:s', strtotime( $w->start_utc . ' UTC' ) - HOUR_IN_SECONDS ) ),
+        'matchup'   => trim( $team( $w->away_team_id ) . ' at ' . $team( $w->home_team_id ) ),
+        'start'     => statsight_ai_picks_time( $w->start_utc ),
+        'start_utc' => $w->start_utc,
+        'locks'     => statsight_ai_picks_time( gmdate( 'Y-m-d H:i:s', strtotime( $w->start_utc . ' UTC' ) - HOUR_IN_SECONDS ) ),
     ], $waiting );
 
-    return [ 'games' => array_values( $games ), 'waiting' => $pending ];
+    $today = wp_date( 'l, F j', null, new DateTimeZone( 'America/New_York' ) );
+    return [ 'day' => $today, 'games' => array_values( $games ), 'waiting' => $pending ];
 }
 
 /** Hit rate, break-even rate, ROI and perfect cards per window, plus calibration over everything graded. */
