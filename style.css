@@ -10587,8 +10587,9 @@ ul.products li.product .button:hover {
 .aip-table tr:last-child td { border-bottom: 0; }
 .aip-table__player { color: #f5f5f5; font-weight: 600; }
 .aip-table__odds { margin-left: 6px; color: #737373; }
-.aip-table__res { color: #737373; }
-.aip-table__res.is-hit { color: #f5f5f5; font-weight: 600; }
+.aip-res { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: #1f1f1f; color: #a3a3a3; }
+.aip-res--win { background: rgba(34, 197, 94, 0.14); color: #22c55e; }
+.aip-res--loss { background: rgba(239, 68, 68, 0.14); color: #f87171; }
 .aip-pager { display: flex; justify-content: center; align-items: center; gap: 16px; font-size: 0.8125rem; color: #a3a3a3; }
 .aip-pager__btn { padding: 6px 14px; border: 1px solid #262626; border-radius: 999px; background: none; color: #f5f5f5; font: inherit; cursor: pointer; }
 .aip-pager__btn:disabled { color: #525252; cursor: default; }

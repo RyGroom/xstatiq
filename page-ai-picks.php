@@ -207,7 +207,7 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
             ${d.rows.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.game)}</td><td class="aip-table__player">${esc(r.player)}</td>
                 <td>${r.side === 'over' ? 'Over' : 'Under'} ${esc(r.line)} ${esc(r.market)} <span class="aip-table__odds">${esc(r.odds)}</span></td>
                 <td>${r.kind === 'halftime' ? 'Live' : 'Pregame'}</td><td>${r.actual === null ? '&ndash;' : esc(r.actual)}</td>
-                <td class="aip-table__res${r.result === 'win' ? ' is-hit' : ''}">${RES[r.result] || ''}</td></tr>`).join('')}
+                <td><span class="aip-res aip-res--${esc(r.result)}">${RES[r.result] || ''}</span></td></tr>`).join('')}
             </tbody></table></div>`;
         if (d.pages > 1) {
             html += `<nav class="aip-pager" aria-label="Pages">
