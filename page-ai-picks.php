@@ -70,9 +70,46 @@ var statsightAiPicks = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.
 
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+    // ?demo=1 (admins previewing the design): fake games and record, nothing read from or written to the database
+    const DEMO = new URLSearchParams(location.search).has('demo');
+    const P = (player, side, line, market, odds, prob, extra) => ({ player, side, line, market, odds, prob, reason: null, actual: null, result: null, now: null, ...extra });
+    const DEMO_CARDS = {
+        day: 'Sunday, November 1',
+        games: [
+            { matchup: 'Knicks at Heat', start: '1:00 PM ET', start_utc: '2026-11-01 18:00:00', score: '112 – 104', state: 'post', detail: 'Final', picks: [
+                P('Jalen Brunson', 'over', 6.5, 'ast', '-115', 57, { actual: 9, result: 'win' }),
+                P('Bam Adebayo', 'under', 18.5, 'pts', '-110', 55, { actual: 22, result: 'loss' }),
+                P('Karl-Anthony Towns', 'over', 10.5, 'reb', '-120', 58, { actual: 13, result: 'win' }),
+                P('Tyler Herro', 'under', 3.5, '3PM', '+105', 54, { actual: 3, result: 'win' }),
+                P('Mikal Bridges', 'over', 16.5, 'pts', '-108', 53, { actual: 16, result: 'loss' }) ] },
+            { matchup: 'Celtics at Magic', start: '3:30 PM ET', start_utc: '2026-11-01 20:30:00', score: '68 – 71', state: 'in', detail: 'Q3 6:12', picks: [
+                P('Derrick White', 'under', 14.5, 'pts', '-120', 56, { now: 9 }),
+                P('Jayson Tatum', 'under', 26.5, 'pts', '-110', 52, { now: 21 }),
+                P('Paolo Banchero', 'over', 7.5, 'reb', '-105', 55, { now: 6 }),
+                P('Franz Wagner', 'over', 1.5, '3PM', '+105', 54, { now: 3 }),
+                P('Jrue Holiday', 'over', 4.5, 'ast', '+102', 53, { now: 2 }) ] },
+            { matchup: 'Raptors at Lakers', start: '9:00 PM ET', start_utc: '2026-11-02 02:00:00', score: '', state: 'pre', detail: '', picks: [
+                P('Luka Doncic', 'under', 34.5, 'pts', '-118', 56),
+                P('Scottie Barnes', 'over', 8.5, 'reb', '-112', 55),
+                P('Austin Reaves', 'over', 2.5, '3PM', '+100', 54),
+                P('RJ Barrett', 'under', 21.5, 'pts', '-110', 53),
+                P('LeBron James', 'over', 7.5, 'ast', '-105', 53) ] },
+        ],
+        waiting: [ { matchup: 'Clippers at Warriors', start: '10:30 PM ET', start_utc: '2026-11-02 03:30:00', locks: '9:30 PM ET' } ],
+    };
+    const W = (wins, losses, be, roi, perfect, cards) => ({ pregame: { wins, losses, pushes: 2, voids: 1, graded: wins + losses,
+        hit: Math.round(1000 * wins / (wins + losses)) / 10, breakeven: be, roi, units: Math.round((wins + losses) * roi / 10) / 10 },
+        halftime: { wins: 0, losses: 0, pushes: 0, voids: 0, graded: 0, hit: null, breakeven: null, roi: null, units: null },
+        cards: { graded: cards, perfect } });
+    const DEMO_RECORD = { min: 50,
+        windows: { '7d': W(41, 29, 53.1, 4.2, 2, 14), '30d': W(162, 128, 53.4, 3.1, 6, 58), season: W(162, 128, 53.4, 3.1, 6, 58) },
+        calibration: [ { bucket: 50, n: 84, model: 52.6, hit: 51.2 }, { bucket: 55, n: 121, model: 56.9, hit: 57.9 },
+                       { bucket: 60, n: 58, model: 61.8, hit: 60.3 }, { bucket: 65, n: 27, model: 66.4, hit: 70.4 } ] };
+
     function load() {
         clearTimeout(timer);
         if (view === 'halftime') { renderHalftime(); return; }
+        if (DEMO) { view === 'record' ? renderRecord(DEMO_RECORD) : renderPregame(DEMO_CARDS); return; }
         const url = `${statsightAiPicks.url}?action=statsight_ai_picks&sport=${encodeURIComponent(sport)}&view=${view}`;
         fetch(url, { credentials: 'same-origin' })
             .then(r => r.json())
