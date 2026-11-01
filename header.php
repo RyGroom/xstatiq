@@ -48,9 +48,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 'ask'        => 'Ask AI',
                 'watchlist'  => 'Watchlist',
             ];
+            // Pages shown in a dropdown under a top-level link (desktop: on hover/focus; mobile: indented below it).
+            $nav_children = [];
             if ( function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible() ) {
-                // free page, so no plan tag: sits next to Ask AI
-                $nav_links = array_slice( $nav_links, 0, 2, true ) + [ 'ai-picks' => 'AI Picks' ] + array_slice( $nav_links, 2, null, true );
+                $nav_children['ask'] = [ 'ai-picks' => 'AI Picks' ];   // free page, so no plan tag
             }
             if ( is_user_logged_in() ) {
                 $nav_links['community'] = 'Community';
@@ -61,7 +62,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
             // Pages above the user's plan say so in the nav and lead to the pricing page's explanation, rather
             // than a link that quietly bounces there. Logged-out visitors get plain links (they're asked to log in).
-            $nav_item = function ( string $slug, string $label ) use ( $current_slug ): string {
+            $nav_item = function ( string $slug, string $label ) use ( $current_slug, $nav_children, &$nav_item ): string {
                 $href  = home_url( '/' . $slug . '/' );
                 $tag   = '';
                 $needs = STATSIGHT_PLAN_PAGES[ $slug ][0] ?? null;
@@ -69,8 +70,24 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     $href = add_query_arg( 'feature', $slug, home_url( '/pricing/' ) );
                     $tag  = ' <span class="nav-plan-tag">' . ( $needs === 'pro' ? 'Pro' : 'Sharp' ) . '</span>';
                 }
-                $active = $current_slug === $slug ? ' class="current-menu-item"' : '';
-                return '<li' . $active . '><a class="nav-primary-link" href="' . esc_url( $href ) . '">' . esc_html( $label ) . $tag . '</a></li>';
+                $kids    = $nav_children[ $slug ] ?? [];
+                $classes = [];
+                if ( $current_slug === $slug || isset( $kids[ $current_slug ] ) ) {
+                    $classes[] = 'current-menu-item';
+                }
+                $sub   = '';
+                $caret = '';
+                if ( $kids ) {
+                    $classes[] = 'nav-has-sub';
+                    $caret     = '<svg class="nav-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>';
+                    $sub       = '<ul class="nav-sub">';
+                    foreach ( $kids as $kid_slug => $kid_label ) {
+                        $sub .= $nav_item( $kid_slug, $kid_label );
+                    }
+                    $sub .= '</ul>';
+                }
+                $active = $classes ? ' class="' . implode( ' ', $classes ) . '"' : '';
+                return '<li' . $active . '><a class="nav-primary-link" href="' . esc_url( $href ) . '">' . esc_html( $label ) . $tag . $caret . '</a>' . $sub . '</li>';
             };
 
             echo '<ul>';

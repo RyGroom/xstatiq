@@ -347,6 +347,32 @@ img { max-width: 100%; height: auto; }
     border-radius: 1px;
 }
 
+/* Dropdown under a top-level nav link (e.g. Ask AI > AI Picks) */
+.site-nav .nav-has-sub { position: relative; }
+.nav-caret { width: 10px; height: 10px; margin-left: 4px; vertical-align: 0; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.site-nav--desktop .nav-sub {
+    display: none;
+    position: absolute;
+    top: calc(100% + 12px);
+    left: -12px;
+    min-width: 160px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 6px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    z-index: 300;
+}
+.site-nav--desktop .nav-sub::before { content: ''; position: absolute; top: -14px; left: 0; right: 0; height: 14px; }
+.site-nav--desktop .nav-has-sub:hover > .nav-sub,
+.site-nav--desktop .nav-has-sub:focus-within > .nav-sub { display: flex; }
+.site-nav--desktop .nav-sub a { display: block; padding: 8px 12px; border-radius: var(--radius-sm); white-space: nowrap; }
+.site-nav--desktop .nav-sub a:hover { background: var(--color-surface-2); }
+.site-nav .nav-sub .current-menu-item > a::after { display: none; }
+
 /* ── Hamburger button (hidden on desktop) ── */
 .nav-hamburger {
     display: none;
@@ -442,6 +468,11 @@ img { max-width: 100%; height: auto; }
 .site-nav--mobile .current_page_item > a::after {
     display: none;
 }
+
+.site-nav--mobile .nav-caret { display: none; }
+.site-nav--mobile .nav-sub { display: flex; border-top: 1px solid var(--color-border); }
+.site-nav--mobile .nav-sub li:last-child { border-bottom: 0; }
+.site-nav--mobile .nav-sub a { padding-left: calc(var(--spacing-xl) + 1.25rem); font-size: 1rem; }
 
 @media (max-width: 640px) {
     .nav-hamburger {
