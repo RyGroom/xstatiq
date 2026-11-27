@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.63
+Version: 9.64
 Text Domain: statsight
 */
 
@@ -10654,7 +10654,8 @@ ul.products li.product .button:hover {
     font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
 .lvt-chip.is-on { background: #e8eaed; border-color: #e8eaed; color: #0a0c10; }
 .lvt-tools { display: flex; gap: 10px; flex-wrap: wrap; }
-.lvt-search { flex: 1 1 260px; min-width: 0; padding: 10px 14px; background: #12151b; border: 1px solid #1f232b; border-radius: 8px;
+.lvt-search { flex: 1 1 260px; min-width: 0; padding: 10px 14px 10px 38px; border: 1px solid #1f232b; border-radius: 8px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E") no-repeat 14px center #12151b;
     color: #e8eaed; font: inherit; font-size: 14px; outline: none; }
 .lvt-search::placeholder { color: #6b717c; }
 .lvt-search:focus { border-color: #4c8dff; }
@@ -10664,7 +10665,8 @@ ul.products li.product .button:hover {
 .lvt-sort select option { background: #12151b; }
 
 /* game strip */
-.lvt-games { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; }
+.lvt-games { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
+.lvt-games::-webkit-scrollbar, .lvt-chips::-webkit-scrollbar { display: none; }
 .lvt-game { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 190px; padding: 10px 16px; border-radius: 12px;
     background: #12151b; border: 1px solid #1f232b; color: #e8eaed; font: inherit; text-align: left; cursor: pointer; }
 .lvt-game--all { min-width: 0; justify-content: center; padding: 12px 16px; font-size: 14px; font-weight: 600; }
@@ -10753,7 +10755,12 @@ a.lvt-odds:hover { color: #e8eaed; border-color: #3a3f49; }
 @media (max-width: 640px) {
     .lvt { padding: 16px 16px 40px; gap: 18px; }
     .lvt-grid { grid-template-columns: 1fr; }
-    .lvt-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+    /* scrolling rows fade out at the right edge and hide their scrollbar, like the Props page tabs */
+    .lvt-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
+    .lvt-chips, .lvt-games {
+        mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%);
+        -webkit-mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%);
+    }
     .lvt-chip { white-space: nowrap; }
     .lvt-shot { right: 40px; width: 84px; height: 78px; }
     .lvt-band { padding-right: 132px; }
