@@ -2,7 +2,7 @@
 /**
  * Live Tracker (Pro): every player in today's live NBA and NFL games with where he stands against his line - stat so
  * far, game time left, his playing time vs usual, the projected final - plus warning flags (injury tag today, back
- * from an injury absence, foul trouble, blowout) and highlights at the top.
+ * from an injury absence, hurt in game, not playing, foul trouble, blowout).
  *
  * No Odds API calls of its own: box scores and clock from ESPN (cached 30-45 s), each player's last 10 games and
  * today's injury report from the engine's tables, live lines from the props cache the crons keep fresh, and the
@@ -11,18 +11,16 @@
  * NBA projections are Ask AI's (statsight_ask_live_projection: minutes left, game script, fouls). NFL projections are
  * a simpler heuristic (statsight_live_nfl_projection) and have no graded record yet.
  *
- * NBA highlights follow the live-alert record (engine live_alerts, Oct 20 - Nov 26 2026, one row per player, market
- * and side): overs on players running well ahead of their usual pace beat the promised hit rate by 2-5 pts, and slow
- * starters with under 24 minutes left mostly stayed under. A month of data: treat it as a lean, not a rule. NFL
- * highlights use the same rules untested, and the page says so.
+ * Highlights ("running hot", "too late to catch up": the spots the NBA live-alert record favoured, Oct 20 - Nov 26
+ * 2026) were taken off the page as confusing; they're still tagged in the snapshot log so their record builds up.
  */
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Sports, in tab order (the first is the default tab): ESPN path, Odds API sport, clock (periods x length, overtime length), when "late" starts (game minutes
- * left), how much of the game must be played before highlights (one long NFL play skews the first quarter), and
- * markets: our key => [ Odds API key, label ].
+ * Sports, in tab order (the first is the default tab): ESPN path, Odds API sport, clock (periods x length, overtime
+ * length), when "late" starts (game minutes left), how much of the game must be played before a highlight is logged
+ * (one long NFL play skews the first quarter), and markets: our key => [ Odds API key, label ].
  */
 const STATSIGHT_LIVE_SPORTS = [
     'nfl' => [
@@ -776,14 +774,12 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
         'markets'    => array_map( fn( $m ) => $m[1], $cfg['markets'] ),
         'games'      => $out_games,
         'players'    => $rows,
-        'highlights' => statsight_live_highlights( $rows, $cfg ),
-        'tested'     => 'nba' === $sport,                            // highlights backed by graded live results
         'next_tip'   => $next ? statsight_ai_picks_time( gmdate( 'Y-m-d H:i:s', (int) min( array_map( 'strtotime', $next ) ) ) ) : null,
         'updated'    => time(),
     ];
     if ( null === $game_ids ) {
         set_transient( "statsight_live_tracker_$sport", $data, 30 );
-        statsight_live_log( $sport, $rows, $data['highlights'] );
+        statsight_live_log( $sport, $rows, statsight_live_highlights( $rows, $cfg ) );   // logged for the record, not shown
     }
     return $data;
 }

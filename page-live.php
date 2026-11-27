@@ -5,7 +5,7 @@
  * Every player in today's live NBA and NFL games against his line, grouped by whether he's tracking over or under:
  * stat so far vs the line and projected final, playing time, his last 10 games against today's line, pace, the
  * over price (linking to that prop on the Props page), and warnings (injury tag, back from injury, hurt in game,
- * not playing, foul trouble, blowout). Highlights and pinned players on top. Data: inc/live-tracker.php (every 30 s,
+ * not playing, foul trouble, blowout). Pinned players on top. Data: inc/live-tracker.php (every 30 s,
  * no Odds API calls of its own). Design: Claude Design "Live Tracker v2". Pro.
  */
 
@@ -35,7 +35,7 @@ get_header();
     <div id="lvt-body" aria-live="polite"><p class="lvt-empty">Loading&hellip;</p></div>
 
     <p class="lvt-fine">Projections blend each player's rate so far today with his last 10 games and the time left — estimates,
-        not promises. NBA highlights lean on one month of live results; NFL has no live record yet. 21+. Bet only what you can
+        not promises. 21+. Bet only what you can
         afford to lose. Problem gambling? Call 1-800-GAMBLER.</p>
 </div>
 
@@ -76,7 +76,7 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
             const z = m(0, 0, 0, null, null);
             const base = { rec_yds: z, rec: z, rush_yds: z, rush_att: z, pass_yds: z, pass_att: z, pass_cmp: z, pass_td: z, td: z };
             return {
-                sport, label: 'NFL', tested: false, next_tip: '1:00 PM ET',
+                sport, label: 'NFL', next_tip: '1:00 PM ET',
                 markets: { rec_yds: 'Rec yds', rec: 'Receptions', rush_yds: 'Rush yds', rush_att: 'Carries', pass_yds: 'Pass yds', pass_att: 'Pass att', pass_cmp: 'Completions', pass_td: 'Pass TDs', td: 'Anytime TD' },
                 games: [ { id: 1, away: 'DEN', as: 0, home: 'PIT', hs: 14, clock: 'Q2 · 7:49', left: 37.3, total: 60 } ],
                 players: [
@@ -87,14 +87,13 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
                     P(35, 'Pat Bryant', 'WR', 'DEN', 50, [ { kind: 'returning', label: 'Back from injury', detail: 'Listed Out on Nov 9: hamstring.' } ], { ...base, rec_yds: m(4, 26.1, 30.1, 0.49, 39.5) }),
                     P(36, 'Evan Engram', 'TE', 'DEN', 53, [], { ...base, rec_yds: m(0, 14.6, 24.3, 0, 39.5) }),
                 ],
-                highlights: [ { pid: 31, market: 'rec_yds', kind: 'hot' } ],
             };
         }
         const P = (pid, game, name, pos, team, min, usual_min, min_left, left, flags, markets) => ({ pid, game, name, pos, team, headshot: '', min, usual_min, min_left, snap: null, out: false,
             role: 'starter', done: min / (min + min_left), time: '', game_left: left, game_total: 48, flags, markets });
         const nba = (pts, reb, ast, fg3m, pra) => ({ pts, reb, ast, fg3m, pra });
         return {
-            sport, label: 'NBA', tested: true, next_tip: '7:30 PM ET',
+            sport, label: 'NBA', next_tip: '7:30 PM ET',
             markets: { pts: 'Points', reb: 'Rebounds', ast: 'Assists', fg3m: '3PM', pra: 'PRA' },
             games: [ { id: 1, away: 'NYK', as: 61, home: 'MIA', hs: 58, clock: 'Q3 · 6:20', left: 18.3, total: 48 },
                      { id: 2, away: 'BOS', as: 27, home: 'MIL', hs: 31, clock: 'Q2 · 2:05', left: 26.1, total: 48 } ],
@@ -114,7 +113,6 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
                 P(23, 2, 'Jrue Holiday', 'G', 'BOS', 6, 28, 16.2, 26.1, [ { kind: 'returning', label: 'Back from injury', detail: 'Missed 3 of the last 10 games.' } ],
                     nba(m(0, 9.7, 12.4, 0, 11.5), m(1, 4.6, 4.8, 0.6, 4.5), m(1, 4.1, 4.6, 0.6, 4.5), m(0, 1.2, 1.6, 0, 1.5), m(2, 18.4, 21.8, 0.5, 21.5))),
             ],
-            highlights: [ { pid: 21, market: 'pts', kind: 'hot' } ],
         };
     }
 
@@ -165,9 +163,8 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         return { k: Math.abs(d) < 0.05 ? 'even' : d > 0 ? 'over' : 'under', d, low: false };
     }
 
-    function badges(p, m, lean, st) {
+    function badges(p, m, st) {
         const out = [];
-        if (lean) out.push(`<span class="lvt-pill lvt-pill--lean">${lean === 'hot' ? 'Running hot' : 'Too late to catch up'}${state.data.tested ? (lean === 'hot' ? ' · lean over' : ' · lean under') : ''}</span>`);
         if (m.gain > 0 && !st.low) out.push(`<span class="lvt-pill lvt-pill--hot">▲ ${esc(num(m.gain))} last 5 min</span>`);
         const cls = { injury: 'warn', returning: 'warn', sitting: 'bad', fouls: 'bad', blowout: 'dim' };
         p.flags.forEach(f => out.push(`<span class="lvt-pill lvt-pill--${cls[f.kind] || 'dim'}" title="${esc(f.detail)}">${esc(f.label)}</span>`));
@@ -204,7 +201,7 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
                 ${line != null ? `<i style="bottom:${(line / top * 100).toFixed(1)}%"></i>` : ''}</div>`;
     }
 
-    function card(p, market, lean) {
+    function card(p, market) {
         const d    = state.data;
         const m    = p.markets[market];
         const st   = status(m);
@@ -227,7 +224,7 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
             <div class="lvt-band">
                 <div class="lvt-shot">${p.headshot ? `<img src="${esc(p.headshot)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(initials)}</span></div>
                 <div class="lvt-who"><div class="lvt-name">${esc(p.name)}</div><div class="lvt-pos">${esc([p.pos, p.team].filter(Boolean).join(' · '))}</div></div>
-                <div class="lvt-pills">${badges(p, m, lean, st)}</div>
+                <div class="lvt-pills">${badges(p, m, st)}</div>
                 <button class="lvt-star${pinned ? ' is-on' : ''}" data-pin="${esc(pinKey(p))}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(p.name)}">${pinned ? '★' : '☆'}</button>
             </div>
             <div class="lvt-body">
@@ -251,11 +248,10 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         </article>`;
     }
 
-    function group(title, color, players, market, note, leans) {
+    function group(title, color, players, market) {
         if (!players.length) return '';
         return `<section class="lvt-group"><div class="lvt-group__head"><i style="background:${color}"></i><h2>${esc(title)}</h2><span class="lvt-mono">${players.length}</span></div>
-            ${note ? `<p class="lvt-note lvt-note--group">${note}</p>` : ''}
-            <div class="lvt-grid">${players.map(p => card(p, leans ? leans[p.pid].market : market, leans ? leans[p.pid].kind : null)).join('')}</div></section>`;
+            <div class="lvt-grid">${players.map(p => card(p, market)).join('')}</div></section>`;
     }
 
     function render() {
@@ -282,7 +278,6 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
                 <span class="lvt-game__score"><span>${esc(g.away)}</span><b>${esc(g.as)}</b><em>–</em><b>${esc(g.hs)}</b><span>${esc(g.home)}</span>
                     <small>~${esc(Math.round(g.left))}m left</small></span></button>`).join('')}</div>`;
 
-        const byId = Object.fromEntries(d.players.map(p => [p.pid, p]));
         const inGame = p => state.game === 'all' || String(p.game) === String(state.game);
         const match  = p => !state.q || p.name.toLowerCase().includes(state.q.toLowerCase());
         const rel    = p => { const m = p.markets[mk]; return m && (m.line || m.usual || m.now); };
@@ -296,19 +291,8 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         const list = d.players.filter(p => inGame(p) && match(p) && rel(p)).sort(sorters[state.sort]);
         const by   = k => list.filter(p => status(p.markets[mk]).k === k);
 
-        // Highlights sit above the filters and ignore them: the strongest spots right now across every stat and game,
-        // one per player (the server sends them strongest first).
-        const seenHl = new Set();
-        const hl = (d.highlights || []).filter(h => byId[h.pid] && !seenHl.has(h.pid) && seenHl.add(h.pid)).slice(0, 6);
-        let top = '';
-        if (hl.length) {
-            const note = d.tested
-                ? 'The strongest spots right now, across every stat and game: running well ahead of his usual pace and projected over the line, or a slow starter late in the game projected under it. Since Oct 20, overs in the first spot beat our promised hit rate by 2–5 points, and slow starters with under 24 minutes left mostly stayed under. One month of data.'
-                : `The strongest spots right now, across every stat and game, using the same two rules as basketball. There's no graded live record for ${esc(d.label)} yet, so treat these as a heads-up, not a lean.`;
-            top = group('Highlights', '#4c8dff', hl.map(h => byId[h.pid]), mk, note, Object.fromEntries(hl.map(h => [h.pid, h])));
-        }
-        // below the filters: pinned players, then the status groups (a player shown above for this same stat isn't repeated)
-        const above = new Set([...hl.filter(h => h.market === mk).map(h => h.pid), ...list.filter(p => pins.has(pinKey(p))).map(p => p.pid)]);
+        // pinned players first, then the status groups (a pinned player isn't repeated below)
+        const above = new Set(list.filter(p => pins.has(pinKey(p))).map(p => p.pid));
         const rest  = k => by(k).filter(p => !above.has(p.pid));
         let html = strip;
         html += group('Your players', '#4c8dff', list.filter(p => pins.has(pinKey(p))), mk);
@@ -319,7 +303,7 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         if (!list.length) html += '<p class="lvt-empty">No players match.</p>';
 
         const focused = document.activeElement && document.activeElement.classList.contains('lvt-search');
-        body.innerHTML = `${top}<div class="lvt-filters">${tabs}</div>${html}`;
+        body.innerHTML = `<div class="lvt-filters">${tabs}</div>${html}`;
         wire();
         if (focused) { const s = body.querySelector('.lvt-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
     }

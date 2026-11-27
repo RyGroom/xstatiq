@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.61
+Version: 9.62
 Text Domain: statsight
 */
 
@@ -10703,7 +10703,6 @@ ul.products li.product .button:hover {
 .lvt-pill--hot { background: #22c55e1f; color: #4ade80; }
 .lvt-pill--warn { background: #f5b83d1a; color: #f5b83d; }
 .lvt-pill--bad { background: #f871711f; color: #f87171; }
-.lvt-pill--lean { background: #4c8dff1f; color: #7aaaff; }
 .lvt-star { position: absolute; right: 12px; top: 8px; padding: 0; border: 0; background: none; color: #5b606a; font-size: 17px; cursor: pointer; }
 .lvt-star.is-on, .lvt-star:hover { color: #e8eaed; }
 
@@ -10727,7 +10726,6 @@ ul.products li.product .button:hover {
 .lvt-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: #8b9099; }
 .lvt-row .lvt-mono { color: #e8eaed; font-weight: 600; }
 .lvt-note { font-size: 11px; color: #6b717c; }
-.lvt-note--group { font-size: 12px; max-width: 900px; margin: -4px 0 0; }
 .lvt-tbar { position: relative; height: 4px; border-radius: 2px; background: #1f232b; }
 .lvt-tbar__fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #4c8dff; }
 .lvt-tbar__tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #8b9099; }
