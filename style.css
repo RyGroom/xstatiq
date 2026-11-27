@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.70
+Version: 9.71
 Text Domain: statsight
 */
 
@@ -11156,3 +11156,129 @@ tr.is-deep-linked td { background: rgba(76, 141, 255, 0.14) !important; transiti
 }
 @media (max-width: 782px) { body.admin-bar .player-modal { padding-top: 58px; } }
 @media (min-width: 783px) { body.admin-bar .player-modal { padding-top: 52px; } }
+
+/* =========================================================
+   AI analysis panel v2 (props page, game detail) — inc/ai-analysis.php + injectAiCard()
+   ========================================================= */
+.aix { margin: 0 0 20px; background: #0f1217; border: 1px solid #4c8dff33; border-radius: 16px; color: #e8eaed; }
+.aix[hidden] { display: none; }
+.aix-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid #1c1f26;
+    border-radius: 16px 16px 0 0; background: linear-gradient(90deg, #4c8dff14, #4c8dff00 60%); }
+.aix-head__icon { color: #4c8dff; font-size: 15px; }
+.aix-head__title { margin: 0; font-size: 15px; font-weight: 700; color: #e8eaed; }
+.aix-badge { font-size: 10px; font-weight: 700; letter-spacing: .08em; padding: 2px 6px; border-radius: 4px; background: #4c8dff26; color: #7aaaff; }
+.aix-head__gap { flex: 1; }
+.aix-head__updated { font-size: 12px; color: #6b717c; white-space: nowrap; }
+.aix-gear { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border-radius: 8px; border: 1px solid #1f232b;
+    background: transparent; color: #a6abb4; font-size: 14px; cursor: pointer; }
+.aix-gear:hover, .aix-gear.is-on { border-color: #4c8dff; }
+.aix-pop { position: absolute; right: 18px; top: 52px; z-index: 5; width: 260px; display: flex; flex-direction: column; gap: 6px; padding: 14px;
+    border-radius: 12px; background: #161a21; border: 1px solid #2a2f38; box-shadow: 0 12px 32px #0008; }
+.aix-pop[hidden] { display: none; }
+.aix-pop__label { font-size: 11px; font-weight: 600; letter-spacing: .08em; color: #6b717c; }
+.aix-pop__select { width: 100%; padding: 7px 10px; border-radius: 8px; background: #0f1217; border: 1px solid #1f232b; color: #e8eaed; font: inherit; font-size: 13px; }
+.aix-pop__regen { margin-top: 8px; align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: #4c8dff; cursor: pointer; }
+.aix-pop__regen:hover { color: #7aaaff; }
+
+.aix-body { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.aix-script { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.aix-score { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 10px; border-radius: 8px; background: #12151b; border: 1px solid #1f232b; }
+.aix-score__dot { width: 6px; height: 6px; border-radius: 50%; background: #f87171; animation: pmx-pulse 1.6s infinite; }
+.aix-score__per { font-size: 11px; font-weight: 600; color: #8b9099; white-space: nowrap; }
+.aix-score__per.is-live { color: #f87171; }
+.aix-score__teams { font-size: 14px; font-weight: 700; white-space: nowrap; }
+.aix-score__teams b, .aix-pick__odds, .aix-pick__key, .aix-pick__prop b, .aix-parlay__odds b, .aix-compare__row b {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.aix-takeaway { flex: 1 1 300px; margin: 0; font-size: 15px; line-height: 1.5; color: #c4c8cf; text-wrap: pretty; }
+.aix-takeaway b { color: #e8eaed; font-weight: 600; }
+
+.aix-risk { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.aix-seg { display: flex; gap: 4px; padding: 4px; background: #12151b; border: 1px solid #1f232b; border-radius: 10px; }
+.aix-seg__btn { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-radius: 7px; background: transparent;
+    font: inherit; font-size: 13px; font-weight: 600; color: #8b9099; cursor: pointer; }
+.aix-seg__btn:hover { color: #c4c8cf; }
+.aix-seg__btn.is-on { background: #232833; color: #e8eaed; box-shadow: inset 0 0 0 1px var(--aix-ring); }
+.aix-sig { display: flex; gap: 2px; align-items: flex-end; }
+.aix-sig__b { width: 3px; border-radius: 1px; }
+.aix-risk__desc { flex: 1 1 220px; margin: 0; font-size: 13px; color: #8b9099; }
+
+.aix-picks { display: flex; flex-direction: column; gap: 8px; }
+.aix-pick { border-radius: 12px; background: #12151b; border: 1px solid #1f232b; }
+.aix-pick__main { display: flex; align-items: center; gap: 14px; padding: 14px 16px; flex-wrap: wrap; }
+.aix-pick__shot { width: 44px; height: 44px; flex: none; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+    font-size: 12px; font-weight: 600; color: #6b717c; background: repeating-linear-gradient(135deg, #1d222b 0 5px, #181c24 5px 10px); }
+.aix-pick__shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.aix-pick__text { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.aix-pick__title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.aix-pick__name { font-size: 15px; font-weight: 600; }
+.aix-pick__prop { font-size: 14px; color: #c4c8cf; }
+.aix-pick__prop b { color: #e8eaed; }
+.aix-pick__sum { margin: 0; font-size: 13px; line-height: 1.45; color: #8b9099; text-wrap: pretty; }
+.aix-pick__key { font-weight: 600; color: #4ade80; }
+.aix-pick__key.is-amber { color: #f5b83d; }
+.aix-pick__price { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 84px; }
+.aix-pick__odds { font-size: 18px; font-weight: 700; color: #4ade80; }
+.aix-pick__odds.is-na { color: #5b606a; }
+.aix-pick__book { font-size: 11px; color: #8b9099; white-space: nowrap; }
+.aix-slip { width: 92px; padding: 9px 0; border-radius: 8px; border: 1px solid #2a2f38; background: transparent; font: inherit; font-size: 13px;
+    font-weight: 600; color: #c4c8cf; white-space: nowrap; cursor: pointer; }
+.aix-slip:hover:not(:disabled) { border-color: #4c8dff55; }
+.aix-slip.is-on { background: #4c8dff1f; border-color: #4c8dff55; color: #7aaaff; }
+.aix-slip:disabled { opacity: .4; cursor: default; }
+.aix-why { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 16px 12px 74px; border: 0; background: none; text-align: left;
+    font: inherit; font-size: 12px; font-weight: 600; color: #6b717c; cursor: pointer; }
+.aix-why:hover { color: #a6abb4; }
+.aix-why__moved { font-weight: 500; }
+.aix-pick__full { margin: 0; padding: 0 16px 14px 74px; font-size: 13px; line-height: 1.65; color: #a6abb4; text-wrap: pretty; }
+.aix-pick--skel { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.aix-skel { display: block; height: 10px; width: 60%; border-radius: 4px; background: #1d222b; animation: pmx-pulse 1.4s ease-in-out infinite; }
+.aix-skel--short { width: 35%; }
+.aix-skel--shot { width: 44px; height: 44px; border-radius: 50%; flex: none; }
+.aix-skel-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.aix-note { margin: -8px 0 0; font-size: 12px; color: #6b717c; }
+.aix-error { margin: 0; padding: 12px 14px; border-radius: 10px; border: 1px solid #1f232b; font-size: 13px; color: #a6abb4; }
+.aix-retry { margin-left: 6px; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: #4c8dff; cursor: pointer; }
+
+.aix-avoid { border-radius: 10px; border: 1px solid #1f232b; }
+.aix-avoid__row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 11px 14px; border: 0; background: none; text-align: left;
+    font: inherit; font-size: 13px; color: inherit; cursor: pointer; }
+.aix-avoid__label { font-weight: 600; color: #f87171; }
+.aix-avoid__preview { flex: 1; min-width: 0; color: #8b9099; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aix-avoid.is-open .aix-avoid__preview { visibility: hidden; }
+.aix-avoid__more { flex: none; font-size: 12px; font-weight: 600; color: #6b717c; }
+.aix-avoid__item { display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid #171a21; font-size: 13px; }
+.aix-avoid__item:first-of-type { border-top-color: #1c1f26; }
+.aix-avoid__what { flex: 0 0 220px; font-weight: 600; }
+.aix-avoid__why { flex: 1 1 240px; color: #8b9099; line-height: 1.5; }
+
+.aix-parlay { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 14px 12px 16px; border-radius: 12px; background: #4c8dff12; border: 1px solid #4c8dff40; }
+.aix-parlay__legs { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.aix-parlay__label { font-size: 11px; font-weight: 600; letter-spacing: .1em; color: #7aaaff; }
+.aix-parlay__names { font-size: 13px; color: #a6abb4; }
+.aix-parlay__odds { display: flex; flex-direction: column; gap: 1px; text-align: right; }
+.aix-parlay__odds b { font-size: 20px; font-weight: 700; }
+.aix-parlay__odds span { font-size: 11px; color: #6b717c; }
+.aix-parlay__cta { padding: 10px 16px; border: 0; border-radius: 8px; background: #4c8dff; color: #fff; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.aix-parlay__cta:hover { background: #3d7ef0; }
+.aix-compare { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.aix-compare__row { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 8px; background: #0f1217; font-size: 13px; color: #c4c8cf; }
+.aix-compare__row.is-best { box-shadow: inset 0 0 0 1px #22c55e40; }
+.aix-compare__row.is-best b { color: #4ade80; }
+.aix-compare__none, .aix-compare__note { margin: 4px 0 0; font-size: 12px; color: #6b717c; }
+
+.aix-disclaimer { margin: 0; font-size: 11px; color: #5b606a; }
+
+@media (max-width: 600px) {
+    .aix-head { padding: 12px 14px; flex-wrap: wrap; }
+    .aix-pop { right: 12px; width: min(260px, calc(100vw - 56px)); }
+    .aix-body { padding: 14px; }
+    .aix-seg { width: 100%; }
+    .aix-seg__btn { flex: 1; justify-content: center; padding: 7px 8px; }
+    .aix-pick__main { gap: 10px 12px; padding: 12px; align-items: flex-start; }
+    .aix-pick__text { flex-basis: calc(100% - 56px); }
+    .aix-pick__price { margin-left: 56px; align-items: flex-start; flex: 1; }
+    .aix-why, .aix-pick__full { padding-left: 12px; }
+    .aix-avoid__what { flex-basis: 100%; }
+    .aix-parlay__odds { text-align: left; }
+    .aix-parlay__cta { flex: 1; }
+}

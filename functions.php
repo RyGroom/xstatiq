@@ -11237,3 +11237,6 @@ require_once __DIR__ . '/inc/ai-picks.php';
 
 // Live Tracker: every live NBA player against his line, with warnings and highlights (Pro; inc/live-tracker.php).
 require_once __DIR__ . '/inc/live-tracker.php';
+
+// AI analysis panel on a game's props page (structured picks per risk level).
+require_once __DIR__ . '/inc/ai-analysis.php';

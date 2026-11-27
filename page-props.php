@@ -4753,6 +4753,21 @@ function fmtGameWhen(eventId, iso) {
      * Only players with a warm server-side cache will get chips — others
      * will receive them after the modal is opened, as before.
      */
+    /**
+     * AI analysis panel (Pro): game-script takeaway, risk selector, three pick cards with live prices, an avoid list
+     * and a parlay builder. The server returns structured picks per risk level (inc/ai-analysis.php); prices here are
+     * always read live from the props table, never from the AI's text.
+     */
+    const AI_RISKS = {
+        low:    { label: 'Low',    color: '#22c55e', desc: 'Likely hits, shorter odds — high hit rates and players already close.' },
+        medium: { label: 'Medium', color: '#f5b83d', desc: 'Balanced — solid hit rates at plus-money prices.' },
+        high:   { label: 'High',   color: '#f87171', desc: 'Long shots with big payouts — lower hit rates, small stakes.' },
+    };
+    const aiStore = {
+        get(k, d) { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } },
+    };
+
     function injectAiCard(detail, sportKey, eventId, home, away, propsData, liveGame = null) {
         // Hide AI Analysis when less than 10 minutes remain in the final period.
         if (liveGame && liveGame.state === 'in') {
@@ -4760,266 +4775,329 @@ function fmtGameWhen(eventId, iso) {
                 ? liveGame.period >= 4
                 : liveGame.period >= (sportKey.includes('hockey') ? 3 : 4);
             if (isFinalPeriod && liveGame.clock) {
-                const parts       = liveGame.clock.split(':');
-                const minsLeft    = parseInt(parts[0], 10) || 0;
+                const minsLeft = parseInt(liveGame.clock.split(':')[0], 10) || 0;
                 if (minsLeft < 10) return;
             }
         }
 
-        const books         = propsData?.books || {};
-        const allAiBookKeys = Object.keys(books);
-        const activeBooks   = statsightAjax.activeBooks;
-        const filteredAiBookKeys = activeBooks
-            ? allAiBookKeys.filter(bk => activeBooks.includes(bk))
-            : allAiBookKeys;
-        const bookKeys    = filteredAiBookKeys.length > 0 ? filteredAiBookKeys : allAiBookKeys;
-        const bookOptions = bookKeys.map(bk =>
-            `<option value="${escHtml(bk)}">${escHtml(books[bk] || bk)}</option>`
-        ).join('');
+        const books    = propsData?.books || {};
+        const bookName = bk => detail.bookNames?.[bk] || books[bk] || BOOK_LABELS[bk] || bk;
+        const rosters  = (() => { try { return JSON.parse(detail.dataset.rosters || 'null'); } catch (e) { return null; } })();
+        const state = {
+            risk:     AI_RISKS[aiStore.get('xs_ai_risk', 'medium')] ? aiStore.get('xs_ai_risk', 'medium') : 'medium',
+            book:     aiStore.get('xs_ai_book', ''),
+            results:  {},        // risk => analysis
+            loading:  null,      // risk being fetched
+            error:    null,
+            open:     {},        // pick index => reasoning expanded
+            slip:     {},        // pick index => in parlay
+            avoidOpen: false,
+            compareOpen: false,
+            settings: false,
+        };
 
-        const card = document.createElement('div');
-        card.className = 'ai-analysis-card';
+        const card = document.createElement('section');
+        card.className = 'aix';
+        card.hidden = true;
+        card.setAttribute('aria-label', 'AI analysis');
         card.innerHTML = `
-            <button class="ai-analysis-card__toggle" aria-expanded="false">
-                <span class="ai-analysis-card__icon">✦</span>
-                <span class="ai-analysis-card__label">AI Prop Analysis</span>
-                <span class="ai-analysis-card__badge">PRO</span>
-                <span class="ai-analysis-card__chevron">›</span>
-            </button>
-            <div class="ai-analysis-card__body" hidden>
-                ${sportKey !== 'mma_mixed_martial_arts' ? `
-                <div class="ai-analysis-card__toolbar">
-                    <label class="ai-analysis-card__book-label" for="ai-book-${escHtml(eventId)}">Parlay book</label>
-                    <select class="ai-analysis-card__book-select" id="ai-book-${escHtml(eventId)}">
-                        <option value="">Best available</option>
-                        ${bookOptions}
-                    </select>
-                    <label class="ai-analysis-card__book-label" for="ai-risk-${escHtml(eventId)}">Risk</label>
-                    <select class="ai-analysis-card__risk-select" id="ai-risk-${escHtml(eventId)}">
-                        <option value="medium">Medium</option>
-                        <option value="low">Low</option>
-                        <option value="high">High</option>
-                    </select>
+            <div class="aix-head">
+                <span class="aix-head__icon" aria-hidden="true">✦</span>
+                <h3 class="aix-head__title">AI analysis</h3>
+                <span class="aix-badge">PRO</span>
+                <span class="aix-head__gap"></span>
+                <span class="aix-head__updated"></span>
+                <button type="button" class="aix-gear" aria-label="AI analysis settings" aria-expanded="false" title="Settings">⚙</button>
+                <div class="aix-pop" hidden>
+                    <label class="aix-pop__label" for="aix-book-${escHtml(eventId)}">PARLAY BOOK</label>
+                    <select class="aix-pop__select" id="aix-book-${escHtml(eventId)}"></select>
+                    <button type="button" class="aix-pop__regen">↻ Regenerate analysis</button>
                 </div>
-                ` : ''}
-                <p class="ai-analysis-card__disclaimer">* AI analysis is for informational purposes only and does not constitute betting advice. Past trends don't guarantee future results — bet responsibly.</p>
-                <div class="ai-analysis-card__content"></div>
-            </div>`;
+            </div>
+            <div class="aix-body"></div>`;
+        const body    = card.querySelector('.aix-body');
+        const gear    = card.querySelector('.aix-gear');
+        const pop     = card.querySelector('.aix-pop');
+        const updated = card.querySelector('.aix-head__updated');
+        const bookSel = card.querySelector('.aix-pop__select');
 
-        const toggle     = card.querySelector('.ai-analysis-card__toggle');
-        const body       = card.querySelector('.ai-analysis-card__body');
-        const content      = card.querySelector('.ai-analysis-card__content');
-        const bookSelect   = card.querySelector('.ai-analysis-card__book-select');
-        const riskSelect   = card.querySelector('.ai-analysis-card__risk-select');
-        let currentBook    = '';
-        let currentRisk    = 'medium';
-        let activeEs       = null;
-
-        function runAnalysis() {
-            if (activeEs) { activeEs.close(); activeEs = null; }
-            content.innerHTML = '<p class="ai-analysis-card__loading">Analyzing props<span class="ai-analysis-card__dots"></span></p>';
-
-            const params = new URLSearchParams({
-                action:   'statsight_ai_analysis',
-                nonce:    statsightAjax.nonce,
-                sport:    sportKey,
-                event_id: eventId,
-                home,
-                away,
-                risk:     currentRisk,
-            });
-            if (currentBook) params.set('book', currentBook);
-
-            const es = new EventSource(statsightAjax.url + '?' + params.toString());
-            activeEs = es;
-            let text = '';
-
-            es.onmessage = function (e) {
-                const msg = JSON.parse(e.data);
-                if (msg.type === 'cached') {
-                    text = msg.text;
-                    renderAiContent(text);
-                    activeEs = null;
-                    es.close();
-                } else if (msg.type === 'delta') {
-                    text += msg.text;
-                    const proseOnly = text.replace(/\nPICKS_JSON:.*$/s, '');
-                    content.innerHTML = formatAiText(proseOnly) + '<span class="ai-analysis-card__cursor">▋</span>';
-                } else if (msg.type === 'done') {
-                    renderAiContent(text);
-                    activeEs = null;
-                    es.close();
-                }
-            };
-
-            es.onerror = function () {
-                content.innerHTML = '<p class="ai-analysis-card__error">Analysis unavailable — please try again.</p>';
-                activeEs = null;
-                es.close();
-            };
-        }
-
-        // Insert above the category tabs; the toggle sits in the game header.
+        // The toggle lives in the game header; the panel sits above the category tabs.
+        const toggle = document.createElement('button');
+        toggle.className = 'ai-analysis-card__toggle';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.innerHTML = '<span class="ai-analysis-card__icon">✦</span><span class="ai-analysis-card__label">AI analysis for this game</span><span class="ai-analysis-card__badge">PRO</span><span class="ai-analysis-card__chevron">›</span>';
         const aiCatTabs = detail.querySelector('.game-detail__cat-tabs');
-        if (aiCatTabs) {
-            aiCatTabs.parentNode.insertBefore(card, aiCatTabs);
-        } else {
-            detail.querySelector('.game-detail__body')?.appendChild(card);
-        }
+        if (aiCatTabs) aiCatTabs.parentNode.insertBefore(card, aiCatTabs);
+        else detail.querySelector('.game-detail__body')?.appendChild(card);
         const aiSlot = detail.querySelector('.game-head__ai');
-        if (aiSlot) {
-            toggle.querySelector('.ai-analysis-card__label').textContent = 'AI analysis for this game';
-            aiSlot.appendChild(toggle);
+        if (aiSlot) aiSlot.appendChild(toggle);
+        else card.before(toggle);
+
+        // ── Live prices from the props table ──────────────────────────────────
+        /** { bk: { over, under } } for a pick's line: the table rows first (they update live), then the loaded payload. */
+        function pickBooks(p) {
+            const base = p.market_key.replace(/_alternate$/, '');
+            const keys = [p.market_key, base, base + '_alternate'];
+            const lineKey = String(p.line);
+            for (const tr of detail.querySelectorAll(`tr[data-player="${CSS.escape(p.player)}"]`)) {
+                if (!keys.includes(tr.dataset.market)) continue;
+                if (tr.dataset.yn) { try { return JSON.parse(tr.dataset.ynOdds || '{}'); } catch (e) { continue; } }
+                const src = tr.querySelector('.line-stepper') || tr.querySelector('td.col-line-stepper[data-lines]');
+                if (!src) continue;
+                let map = {};
+                try { map = JSON.parse(src.dataset.lines || '{}'); } catch (e) { /* keep looking */ }
+                const k = Object.keys(map).find(x => x === lineKey || parseFloat(x) === parseFloat(lineKey));
+                if (k) return map[k];
+            }
+            for (const mk of keys) {
+                const lines = propsData?.props?.[mk]?.[p.player];
+                if (lines?.[lineKey]) return lines[lineKey];
+            }
+            return null;
+        }
+        const sideKey = p => p.side === 'under' ? 'under' : 'over';
+        /** The price shown for a pick: the chosen book's, or the best available. */
+        function pickPrice(p) {
+            const bk = pickBooks(p);
+            if (!bk) return null;
+            const side = sideKey(p);
+            if (state.book) return bk[state.book]?.[side] != null ? { odds: bk[state.book][side], bk: state.book } : null;
+            let best = null;
+            Object.entries(bk).forEach(([k, o]) => {
+                const v = o?.[side];
+                if (v != null && (!best || oddsScore(v) > oddsScore(best.odds))) best = { odds: v, bk: k };
+            });
+            return best;
+        }
+        const toDec = o => o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o);
+        const fromDec = d => d >= 2 ? Math.round((d - 1) * 100) : -Math.round(100 / (d - 1));
+
+        // ── Labels ────────────────────────────────────────────────────────────
+        const sideText = p => p.side === 'yes' ? (p.market_key === 'h2h' ? 'Win' : 'Yes')
+            : (p.side === 'under' ? 'U ' : 'O ') + String(p.line).replace(/\.0$/, '') + (p.market_key === 'totals' ? ' rds' : '');
+        const lastName = n => { const parts = String(n).replace(/\s+(Jr\.?|Sr\.?|II|III|IV)$/i, '').split(' '); return parts[parts.length - 1]; };
+        const initials = n => String(n).split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
+
+        function scoreBadge() {
+            const g = (liveGamesCache[sportKey] ?? []).find(x => teamNameMatches(home, x.home) && teamNameMatches(away, x.away));
+            const data = state.results[state.risk];
+            const ab = { home: data?.abbr?.home || shortTeam(home, sportKey), away: data?.abbr?.away || shortTeam(away, sportKey) };
+            if (g && (g.state === 'in' || g.state === 'post') && g.home_score !== '') {
+                const per = g.state === 'post' ? 'Final'
+                    : (sportKey.includes('hockey') ? 'P' : sportKey.includes('baseball') ? 'Inn ' : 'Q') + (g.period || '') + (g.clock && !sportKey.includes('baseball') ? ' · ' + g.clock : '');
+                return `<div class="aix-score">${g.state === 'in' ? '<span class="aix-score__dot"></span>' : ''}<span class="aix-score__per${g.state === 'in' ? ' is-live' : ''}">${escHtml(per)}</span>
+                    <span class="aix-score__teams">${escHtml(ab.away)} <b>${escHtml(String(g.away_score))}–${escHtml(String(g.home_score))}</b> ${escHtml(ab.home)}</span></div>`;
+            }
+            const chip  = document.querySelector(`.game-row[data-event-id="${CSS.escape(eventId)}"]`);
+            const when  = chip?.querySelector('.col-time')?.textContent.trim() || '';
+            return `<div class="aix-score"><span class="aix-score__per">${escHtml(when || 'Pregame')}</span><span class="aix-score__teams">${escHtml(ab.away)} @ ${escHtml(ab.home)}</span></div>`;
         }
 
+        function riskBar() {
+            return `<div class="aix-risk">
+                <div class="aix-seg" role="radiogroup" aria-label="Risk level">
+                    ${Object.entries(AI_RISKS).map(([k, r], i) => {
+                        const on = k === state.risk;
+                        const bar = n => `<span class="aix-sig__b" style="height:${6 + n * 3}px;background:${n <= i ? (on ? r.color : '#5b606a') : '#3a3f49'}"></span>`;
+                        return `<button type="button" class="aix-seg__btn${on ? ' is-on' : ''}" role="radio" aria-checked="${on}" data-risk="${k}" style="--aix-ring:${r.color}66">
+                            <span class="aix-sig" aria-hidden="true">${bar(0)}${bar(1)}${bar(2)}</span>${r.label}</button>`;
+                    }).join('')}
+                </div>
+                <p class="aix-risk__desc">${escHtml(AI_RISKS[state.risk].desc)}</p>
+            </div>`;
+        }
+
+        function render() {
+            const data = state.results[state.risk];
+            pop.hidden = !state.settings;
+            gear.classList.toggle('is-on', state.settings);
+            gear.setAttribute('aria-expanded', String(state.settings));
+            updated.textContent = data ? 'Updated ' + agoText(data.generated) : '';
+
+            let main = '';
+            if (state.loading === state.risk) {
+                main = `<div class="aix-picks">${[0, 1, 2].map(() => '<div class="aix-pick aix-pick--skel"><span class="aix-skel aix-skel--shot"></span><span class="aix-skel-lines"><span class="aix-skel"></span><span class="aix-skel aix-skel--short"></span></span></div>').join('')}</div>
+                    <p class="aix-note">Analyzing this game's props…</p>`;
+            } else if (state.error) {
+                main = `<div class="aix-error">${state.error}</div>`;
+            } else if (data) {
+                main = picksHtml(data) + avoidHtml(data) + parlayHtml(data);
+            }
+            const script = data && state.loading !== state.risk ? takeawayHtml(data.script) : '';
+            body.innerHTML = `
+                <div class="aix-script">${scoreBadge()}${script}</div>
+                ${riskBar()}
+                ${main}
+                <p class="aix-disclaimer">Informational only, not betting advice. 21+ · Bet responsibly.</p>`;
+        }
+
+        function takeawayHtml(s) {
+            if (!s?.takeaway) return '';
+            const t = escHtml(s.takeaway), e = escHtml(s.emphasis || '');
+            const html = e && t.includes(e) ? t.replace(e, `<b>${e}</b>`) : t;
+            return `<p class="aix-takeaway">${html}</p>`;
+        }
+
+        function picksHtml(data) {
+            const amber = state.risk === 'high';
+            return `<div class="aix-picks">${data.picks.map((p, i) => {
+                const price  = pickPrice(p);
+                const shot   = headshotFor(p.player, rosters);
+                const inSlip = !!state.slip[i] && !!price;
+                const moved  = price && p.price_at != null && price.odds !== p.price_at && !state.book;
+                const open   = !!state.open[i];
+                const market = p.market_key === 'h2h' ? 'Moneyline' : p.market;
+                return `<article class="aix-pick">
+                    <div class="aix-pick__main">
+                        <span class="aix-pick__shot">${shot ? `<img src="${escHtml(shot)}" alt="" loading="lazy">` : escHtml(initials(p.player))}</span>
+                        <div class="aix-pick__text">
+                            <div class="aix-pick__title"><span class="aix-pick__name">${escHtml(p.player)}</span><span class="aix-pick__prop">${escHtml(market)} <b>${escHtml(sideText(p))}</b></span></div>
+                            <p class="aix-pick__sum"><span class="aix-pick__key${amber ? ' is-amber' : ''}">${escHtml(p.key_stat)}</span> · ${escHtml(p.summary)}</p>
+                        </div>
+                        <div class="aix-pick__price">
+                            ${price ? `<span class="aix-pick__odds">${escHtml(fmtOdds(price.odds))}</span><span class="aix-pick__book">${escHtml(bookName(price.bk))}</span>`
+                                    : `<span class="aix-pick__odds is-na">—</span><span class="aix-pick__book">${state.book ? 'Not at ' + escHtml(bookName(state.book)) : 'Line no longer offered'}</span>`}
+                        </div>
+                        <button type="button" class="aix-slip${inSlip ? ' is-on' : ''}" data-slip="${i}" ${price ? '' : 'disabled'} aria-pressed="${inSlip}">${inSlip ? '✓ Added' : '+ Parlay'}</button>
+                    </div>
+                    <button type="button" class="aix-why" data-why="${i}" aria-expanded="${open}">${open ? '− Hide reasoning' : '+ Full reasoning'}${moved ? `<span class="aix-why__moved"> · price moved from ${escHtml(fmtOdds(p.price_at))}</span>` : ''}</button>
+                    ${open ? `<p class="aix-pick__full">${escHtml(p.reasoning)}</p>` : ''}
+                </article>`;
+            }).join('')}</div>`;
+        }
+
+        function avoidHtml(data) {
+            if (!data.avoid?.length) return '';
+            return `<div class="aix-avoid${state.avoidOpen ? ' is-open' : ''}">
+                <button type="button" class="aix-avoid__row" aria-expanded="${state.avoidOpen}">
+                    <span class="aix-avoid__label">Avoid</span>
+                    <span class="aix-avoid__preview">${escHtml(data.avoid.map(a => a.title).join(' · '))}</span>
+                    <span class="aix-avoid__more">${state.avoidOpen ? 'Hide' : 'All ' + data.avoid.length + ' ›'}</span>
+                </button>
+                ${state.avoidOpen ? data.avoid.map(a => `<div class="aix-avoid__item"><span class="aix-avoid__what">${escHtml(a.title)}</span><span class="aix-avoid__why">${escHtml(a.reason)}</span></div>`).join('') : ''}
+            </div>`;
+        }
+
+        function parlayLegs(data) {
+            return data.picks.map((p, i) => ({ p, i, price: pickPrice(p) })).filter(l => state.slip[l.i] && l.price);
+        }
+
+        function parlayHtml(data) {
+            const legs = parlayLegs(data);
+            if (legs.length < 2) return '';
+            const odds  = fromDec(legs.reduce((d, l) => d * toDec(l.price.odds), 1));
+            const names = legs.map(l => `${lastName(l.p.player)} ${sideText(l.p)} ${(l.p.market_key === 'h2h' ? 'moneyline' : l.p.market).toLowerCase()}`).join(' · ');
+            let compare = '';
+            if (state.compareOpen) {
+                // Each book's price for every leg, multiplied; books missing a leg can't take the parlay.
+                const all = {};
+                legs.forEach(l => Object.keys(pickBooks(l.p) || {}).forEach(bk => { all[bk] = true; }));
+                const rows = Object.keys(all).map(bk => {
+                    const prices = legs.map(l => pickBooks(l.p)?.[bk]?.[sideKey(l.p)]);
+                    return prices.every(v => v != null) ? { bk, odds: fromDec(prices.reduce((d, v) => d * toDec(v), 1)) } : null;
+                }).filter(Boolean).sort((a, b) => oddsScore(b.odds) - oddsScore(a.odds));
+                compare = `<div class="aix-compare">
+                    ${rows.length ? rows.slice(0, 8).map((r, i) => `<div class="aix-compare__row${i === 0 ? ' is-best' : ''}"><span>${escHtml(bookName(r.bk))}</span><b>${escHtml(fmtOdds(r.odds))}</b></div>`).join('')
+                                  : '<p class="aix-compare__none">No single book prices every leg. Same-game parlays have to be placed at one book.</p>'}
+                    <p class="aix-compare__note">Estimated from each book's single-leg prices. Books price same-game parlays themselves, usually lower for correlated legs.</p>
+                </div>`;
+            }
+            return `<div class="aix-parlay">
+                <div class="aix-parlay__legs"><span class="aix-parlay__label">PARLAY · ${legs.length} LEGS</span><span class="aix-parlay__names">${escHtml(names)}</span></div>
+                <div class="aix-parlay__odds"><b>${escHtml(fmtOdds(odds))}</b><span>est. · final odds set by book</span></div>
+                <button type="button" class="aix-parlay__cta" aria-expanded="${state.compareOpen}">${state.compareOpen ? 'Hide books' : 'Compare at books ›'}</button>
+                ${compare}
+            </div>`;
+        }
+
+        function agoText(ts) {
+            const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+            return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago';
+        }
+
+        // ── Data ──────────────────────────────────────────────────────────────
+        function load(force) {
+            const risk = state.risk;
+            if (!force && state.results[risk]) { render(); return; }
+            state.loading = risk;
+            state.error   = null;
+            render();
+            const params = new URLSearchParams({ action: 'statsight_ai_analysis_v2', nonce: statsightAjax.nonce, sport: sportKey, event_id: eventId, home, away, risk });
+            if (force) params.set('force', '1');
+            fetch(statsightAjax.url + '?' + params.toString())
+                .then(r => r.json())
+                .then(function (json) {
+                    if (state.loading === risk) state.loading = null;
+                    if (json.success) {
+                        state.results[risk] = json.data;
+                        if (risk === state.risk) { state.slip = Object.fromEntries(json.data.picks.map((_, i) => [i, true])); state.open = {}; }
+                    } else if (risk === state.risk) {
+                        state.error = escHtml(json.data?.message || 'Analysis unavailable.') + ' <button type="button" class="aix-retry">Try again</button>';
+                    }
+                    if (risk === state.risk) render();
+                })
+                .catch(function () {
+                    if (state.loading === risk) state.loading = null;
+                    if (risk === state.risk) { state.error = 'Analysis unavailable. <button type="button" class="aix-retry">Try again</button>'; render(); }
+                });
+        }
+
+        function setBooks() {
+            const keys = Object.keys(books).filter(bk => !statsightAjax.activeBooks || statsightAjax.activeBooks.includes(bk));
+            bookSel.innerHTML = '<option value="">Best available</option>' + (keys.length ? keys : Object.keys(books))
+                .map(bk => `<option value="${escHtml(bk)}"${bk === state.book ? ' selected' : ''}>${escHtml(bookName(bk))}</option>`).join('');
+            if (state.book && !bookSel.value) state.book = '';
+        }
+
+        // ── Events ────────────────────────────────────────────────────────────
         toggle.addEventListener('click', function () {
             const expanded = toggle.getAttribute('aria-expanded') === 'true';
             toggle.setAttribute('aria-expanded', String(!expanded));
-            body.hidden = expanded;
-            card.classList.toggle('is-open', !expanded);
-            if (!expanded && content.innerHTML === '') {
-                if (!statsightAjax.userId) {
-                    content.innerHTML = `<p class="ai-analysis-card__error">
-                        <a href="${escHtml(statsightAjax.loginUrl)}">Log in</a> to access AI Prop Analysis.
-                    </p>`;
-                } else if (statsightAjax.plan === 'free') {
-                    content.innerHTML = `<p class="ai-analysis-card__error">
-                        AI Prop Analysis is available on the Pro plan and above.
-                        <a href="${escHtml(statsightAjax.homeUrl)}">View plans &rarr;</a>
-                    </p>`;
-                } else {
-                    runAnalysis();
-                }
+            card.hidden = expanded;
+            if (expanded) return;
+            if (!statsightAjax.userId) {
+                body.innerHTML = `<p class="aix-error"><a href="${escHtml(statsightAjax.loginUrl)}">Log in</a> to see AI analysis.</p>`;
+            } else if (statsightAjax.plan === 'free') {
+                body.innerHTML = `<p class="aix-error">AI analysis is on the Pro plan and above. <a href="${escHtml(statsightAjax.homeUrl)}">View plans &rarr;</a></p>`;
+            } else {
+                setBooks();
+                load(false);
             }
         });
 
-        bookSelect?.addEventListener('change', function () {
-            currentBook = bookSelect.value;
-            if (toggle.getAttribute('aria-expanded') === 'true') {
-                runAnalysis();
+        gear.addEventListener('click', function (e) { e.stopPropagation(); state.settings = !state.settings; render(); });
+        pop.addEventListener('click', e => e.stopPropagation());
+        document.addEventListener('click', function () { if (state.settings) { state.settings = false; render(); } });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.settings) { state.settings = false; render(); gear.focus(); } });
+        bookSel.addEventListener('change', function () { state.book = bookSel.value; aiStore.set('xs_ai_book', state.book); render(); });
+        card.querySelector('.aix-pop__regen').addEventListener('click', function () { state.settings = false; load(true); });
+
+        body.addEventListener('click', function (e) {
+            const risk = e.target.closest('[data-risk]');
+            if (risk) {
+                if (risk.dataset.risk === state.risk) return;
+                state.risk = risk.dataset.risk;
+                aiStore.set('xs_ai_risk', state.risk);
+                state.open = {}; state.avoidOpen = false; state.compareOpen = false; state.error = null;
+                const data = state.results[state.risk];
+                state.slip = data ? Object.fromEntries(data.picks.map((_, i) => [i, true])) : {};
+                load(false);
+                return;
             }
+            const why = e.target.closest('[data-why]');
+            if (why) { state.open[why.dataset.why] = !state.open[why.dataset.why]; render(); return; }
+            const slip = e.target.closest('[data-slip]');
+            if (slip) { state.slip[slip.dataset.slip] = !state.slip[slip.dataset.slip]; render(); return; }
+            if (e.target.closest('.aix-avoid__row')) { state.avoidOpen = !state.avoidOpen; render(); return; }
+            if (e.target.closest('.aix-parlay__cta')) { state.compareOpen = !state.compareOpen; render(); return; }
+            if (e.target.closest('.aix-retry')) { load(true); }
         });
 
-        riskSelect?.addEventListener('change', function () {
-            currentRisk = riskSelect.value;
-            if (toggle.getAttribute('aria-expanded') === 'true') {
-                runAnalysis();
-            }
-        });
-
-        function renderAiContent(fullText) {
-            const picksMatch = fullText.match(/\nPICKS_JSON:(\[[\s\S]*?\])\s*$/);
-            const prose      = picksMatch ? fullText.slice(0, fullText.indexOf('\nPICKS_JSON:')) : fullText;
-            content.innerHTML = formatAiText(prose);
-
-            if (!picksMatch) return;
-            let picks;
-            try { picks = JSON.parse(picksMatch[1]); } catch { return; }
-            if (!Array.isArray(picks) || picks.length === 0) return;
-
-            renderAiPickCards(picks);
-        }
-
-        function renderAiPickCards(picks) {
-            const picksWrap = document.createElement('div');
-            picksWrap.className = 'ai-pick-cards';
-
-            const headingText = currentBook
-                ? `Parlay Picks — ${escHtml(books[currentBook] || currentBook)}`
-                : 'Top Picks';
-
-            picks.forEach(function (pick) {
-                const { player, market_key, line } = pick;
-                if (!player || !market_key) return;
-
-                const row = detail.querySelector(`tr[data-player="${CSS.escape(player)}"][data-market="${CSS.escape(market_key)}"]`)
-                    || detail.querySelector(`tr[data-player="${CSS.escape(player)}"][data-market="${CSS.escape(market_key + '_alternate')}"]`);
-
-                const MMA_MARKET_LABELS = { h2h: 'Moneyline', totals: 'Round Total' };
-                const marketLabel = row?.dataset.marketLabel
-                    || MMA_MARKET_LABELS[market_key]
-                    || market_key.replace(/_alternate$/, '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-
-                const lineKey = String(line);
-                const mkData  = propsData?.props?.[market_key]?.[player]
-                    ?? propsData?.props?.[market_key + '_alternate']?.[player];
-                const lineData = mkData?.[lineKey] ?? (mkData ? Object.values(mkData)[0] : null);
-
-                // For MMA h2h, hide the raw "yn" line label; for totals show "X rounds".
-                const resolvedLine = lineKey || (mkData ? Object.keys(mkData)[0] : '') || '';
-                const displayLine = market_key === 'h2h'
-                    ? ''
-                    : market_key === 'totals'
-                        ? (resolvedLine ? resolvedLine + ' rounds' : '')
-                        : resolvedLine;
-
-                // When a book is selected show that book's odds; otherwise show best available
-                let displayOdds = '', displayBook = '', bestScore = -Infinity;
-                const allBooks  = [];
-
-                if (lineData) {
-                    const activeBooks = statsightAjax.activeBooks;
-                    Object.entries(lineData).forEach(function ([bk, bkData]) {
-                        const num = bkData?.over;
-                        if (num == null) return;
-                        if (activeBooks && !activeBooks.includes(bk)) return;
-                        const score = num >= 0 ? num : 10000 / Math.abs(num);
-                        const raw   = num >= 0 ? '+' + num : String(num);
-                        allBooks.push({ book: bk, odds: num, score });
-                        if (currentBook) {
-                            if (bk === currentBook) { displayOdds = raw; displayBook = bk; }
-                        } else if (score > bestScore) {
-                            bestScore = score; displayOdds = raw; displayBook = bk;
-                        }
-                    });
-                    allBooks.sort((a, b) => b.score - a.score);
-                }
-
-                const wkey = `${player}|${market_key}|${eventId}`;
-                const isWatching  = Object.keys(watchlistMap).some(k => k.startsWith(wkey + '|'));
-
-                const pickCard = document.createElement('div');
-                pickCard.className = 'ai-pick-card';
-
-                const oddsHtml = displayOdds
-                    ? `<span class="ai-pick-card__odds">${escHtml(displayOdds)}</span><span class="ai-pick-card__book">${escHtml(books[displayBook] || displayBook)}</span>`
-                    : '';
-
-                pickCard.innerHTML = `
-                    <div class="ai-pick-card__info">
-                        <span class="ai-pick-card__player">${escHtml(player)}</span>
-                        <span class="ai-pick-card__market">${escHtml(marketLabel)}</span>
-                        ${displayLine ? `<span class="ai-pick-card__line">${escHtml(String(displayLine))}</span>` : ''}
-                        ${oddsHtml}
-                    </div>
-                    <button class="track-bet-btn ai-pick-card__watch${isWatching ? ' track-bet-btn--watching' : ''}"
-                            data-ai-pick="1"
-                            data-player="${escHtml(player)}"
-                            data-market="${escHtml(market_key)}"
-                            data-line="${escHtml(String(displayLine))}"
-                            data-event-id="${escHtml(eventId)}"
-                            data-sport="${escHtml(sportKey)}"
-                            data-matchup="${escHtml(away + ' @ ' + home)}"
-                            data-best-odds="${escHtml(displayOdds)}"
-                            data-best-book="${escHtml(displayBook)}"
-                            data-direction="${escHtml(pick.direction || 'over')}"
-                            data-all-books="${escHtml(JSON.stringify(allBooks.map(({book,odds}) => ({book,odds}))))}"
-                            aria-label="${isWatching ? 'Remove from watchlist' : 'Add to watchlist'}"
-                            title="${isWatching ? 'Remove from watchlist' : 'Add to watchlist'}">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="${isWatching ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-                    </button>`;
-
-                picksWrap.appendChild(pickCard);
-            });
-
-            if (picksWrap.children.length > 0) {
-                const heading = document.createElement('p');
-                heading.className = 'ai-pick-cards__heading';
-                heading.textContent = headingText;
-                content.appendChild(heading);
-                content.appendChild(picksWrap);
-            }
-        }
+        // "Updated Xs ago" and live prices stay current while the panel is open.
+        const tick = setInterval(function () {
+            if (!document.contains(card)) { clearInterval(tick); return; }   // game closed
+            if (!card.hidden && !state.loading && !state.settings) render();
+        }, 30000);
     }
 
     // ── Game Poll ──────────────────────────────────────────────────────────────
