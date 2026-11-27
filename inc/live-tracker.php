@@ -20,21 +20,11 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Sports: ESPN path, Odds API sport, clock (periods x length, overtime length), when "late" starts (game minutes
+ * Sports, in tab order (the first is the default tab): ESPN path, Odds API sport, clock (periods x length, overtime length), when "late" starts (game minutes
  * left), how much of the game must be played before highlights (one long NFL play skews the first quarter), and
  * markets: our key => [ Odds API key, label ].
  */
 const STATSIGHT_LIVE_SPORTS = [
-    'nba' => [
-        'label' => 'NBA', 'path' => 'basketball/nba', 'odds' => 'basketball_nba', 'periods' => 4, 'len' => 12, 'ot' => 5, 'late' => 24, 'settle' => 0.15,
-        'markets' => [
-            'pts'  => [ 'player_points', 'PTS' ],
-            'reb'  => [ 'player_rebounds', 'REB' ],
-            'ast'  => [ 'player_assists', 'AST' ],
-            'fg3m' => [ 'player_threes', '3PM' ],
-            'pra'  => [ 'player_points_rebounds_assists', 'PRA' ],
-        ],
-    ],
     'nfl' => [
         'label' => 'NFL', 'path' => 'football/nfl', 'odds' => 'americanfootball_nfl', 'periods' => 4, 'len' => 15, 'ot' => 10, 'late' => 30, 'settle' => 0.3,
         'markets' => [
@@ -47,6 +37,16 @@ const STATSIGHT_LIVE_SPORTS = [
             'pass_cmp' => [ 'player_pass_completions', 'Completions' ],
             'pass_td'  => [ 'player_pass_tds', 'Pass TDs' ],
             'td'       => [ 'player_anytime_td', 'Anytime TD' ],
+        ],
+    ],
+    'nba' => [
+        'label' => 'NBA', 'path' => 'basketball/nba', 'odds' => 'basketball_nba', 'periods' => 4, 'len' => 12, 'ot' => 5, 'late' => 24, 'settle' => 0.15,
+        'markets' => [
+            'pts'  => [ 'player_points', 'PTS' ],
+            'reb'  => [ 'player_rebounds', 'REB' ],
+            'ast'  => [ 'player_assists', 'AST' ],
+            'fg3m' => [ 'player_threes', '3PM' ],
+            'pra'  => [ 'player_points_rebounds_assists', 'PRA' ],
         ],
     ],
 ];

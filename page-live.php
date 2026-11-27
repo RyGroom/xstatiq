@@ -25,9 +25,10 @@ get_header();
     </div>
 
     <div class="lvt-sports" role="tablist" aria-label="Sport">
+        <?php $first = array_key_first( STATSIGHT_LIVE_SPORTS ); ?>
         <?php foreach ( STATSIGHT_LIVE_SPORTS as $key => $cfg ) : ?>
-            <button class="lvt-sport<?php echo 'nba' === $key ? ' is-on' : ''; ?>" data-sport="<?php echo esc_attr( $key ); ?>"
-                    role="tab" aria-selected="<?php echo 'nba' === $key ? 'true' : 'false'; ?>"><?php echo esc_html( $cfg['label'] ); ?></button>
+            <button class="lvt-sport<?php echo $first === $key ? ' is-on' : ''; ?>" data-sport="<?php echo esc_attr( $key ); ?>"
+                    role="tab" aria-selected="<?php echo $first === $key ? 'true' : 'false'; ?>"><?php echo esc_html( $cfg['label'] ); ?></button>
         <?php endforeach; ?>
     </div>
 
@@ -47,7 +48,8 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
     'use strict';
 
     const body  = document.getElementById('lvt-body');
-    const state = { sport: 'nba', market: null, game: 'all', q: '', sort: 'line', data: null };
+    const tabs  = [...document.querySelectorAll('.lvt-sport')];
+    const state = { sport: tabs[0].dataset.sport, market: null, game: 'all', q: '', sort: 'line', data: null };
     const seen  = {};                                   // "sport|pid|market" => last value shown, to flash increases
     let timer   = null;
 
@@ -126,14 +128,32 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
             render();
         };
         if (DEMO) { done(demoData(sport)); return; }
-        fetch(`${statsightLive.url}?action=statsight_live_tracker&sport=${encodeURIComponent(sport)}`, { credentials: 'same-origin' })
-            .then(r => r.json())
+        fetchSport(sport)
             .then(res => {
                 if (!res.success) { body.innerHTML = `<p class="lvt-empty">${esc(res.data?.message || 'Could not load live games.')}</p>`; return; }
                 done(res.data);
             })
             .catch(() => { if (!state.data) body.innerHTML = '<p class="lvt-empty">Could not load live games. Retrying&hellip;</p>'; })
             .finally(() => { if (sport === state.sport) timer = setTimeout(load, 30000); });
+    }
+
+    const fetchSport = sport => fetch(`${statsightLive.url}?action=statsight_live_tracker&sport=${encodeURIComponent(sport)}`, { credentials: 'same-origin' })
+        .then(r => r.json());
+
+    function select(sport) {
+        tabs.forEach(b => { b.classList.toggle('is-on', b.dataset.sport === sport); b.setAttribute('aria-selected', b.dataset.sport === sport); });
+        state.sport = sport;
+        state.data  = null;
+    }
+
+    // Opening tab: the only sport with live games if just one has them; otherwise (both or neither) the first tab.
+    function start() {
+        Promise.all(tabs.map(b => DEMO ? Promise.resolve({ success: true, data: demoData(b.dataset.sport) }) : fetchSport(b.dataset.sport).catch(() => null)))
+            .then(results => {
+                const live = tabs.filter((b, i) => results[i]?.success && results[i].data.games.length);
+                if (live.length === 1 && state.data === null && state.sport === tabs[0].dataset.sport) select(live[0].dataset.sport);
+                load();                                                 // the chosen sport's data is cached for 30 s, so this is quick
+            });
     }
 
     // status (same rule as the server): d = (projected - line) / line; nothing yet today or within 5% = even
@@ -313,14 +333,12 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         }));
     }
 
-    document.querySelectorAll('.lvt-sport').forEach(btn => btn.addEventListener('click', () => {
-        document.querySelectorAll('.lvt-sport').forEach(b => { b.classList.toggle('is-on', b === btn); b.setAttribute('aria-selected', b === btn); });
-        state.sport = btn.dataset.sport;
-        state.data  = null;
+    tabs.forEach(btn => btn.addEventListener('click', () => {
+        select(btn.dataset.sport);
         body.innerHTML = '<p class="lvt-empty">Loading&hellip;</p>';
         load();
     }));
-    load();
+    start();
 })();
 </script>
 
