@@ -6222,6 +6222,45 @@ function fmtGameWhen(eventId, iso) {
         openAlertPopover(btn, { btn, eventId, sport, player, marketKey, marketLabel, line, matchup });
     });
 
+
+    // ── Deep link: /props/?sport=…&event=…&cat=…&market=…&player=… (Live Tracker's odds buttons) ──────────
+    // Opens the sport, the game and the category, then scrolls to and highlights the player's row. Each step waits
+    // for the page to render it; after 15 s it gives up and leaves the page as it is.
+    (function () {
+        const q = new URLSearchParams(location.search);
+        const sport = q.get('sport'), eventId = q.get('event');
+        if (!sport || !eventId) return;
+        try { localStorage.setItem('statsight_active_sport', sport); } catch (e) {}
+        const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/-/g, ' ').replace(/[^a-z0-9 ]/g, '').replace(/\b(jr|sr|ii|iii|iv)\s*$/, '').trim();
+        const want = norm(q.get('player')), market = q.get('market'), cat = q.get('cat');
+        const until = Date.now() + 15000;
+        let step = 0;
+        const tick = () => {
+            if (Date.now() > until) return;
+            if (step === 0) {
+                const row = document.querySelector(`#panel-${CSS.escape(sport)} .game-row[data-event-id="${CSS.escape(eventId)}"]`);
+                if (row) { row.click(); step = 1; }
+            } else if (step === 1) {
+                // the tabs appear before their click handlers are attached, so click until the tab is actually active
+                const btn = cat && document.querySelector(`.game-detail[data-event-id="${CSS.escape(eventId)}"] .cat-tab-btn[data-cat="${CSS.escape(cat)}"]`);
+                if (!cat) step = 2;
+                else if (btn) { if (btn.classList.contains('is-active')) step = 2; else btn.click(); }
+            } else {
+                const rows = document.querySelectorAll(`tr[data-event-id="${CSS.escape(eventId)}"][data-player]${market ? `[data-market="${CSS.escape(market)}"]` : ''}`);
+                const hit = [...rows].find(r => r.offsetParent && norm(r.dataset.player) === want);
+                if (hit) {
+                    hit.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                    hit.classList.add('is-deep-linked');
+                    setTimeout(() => hit.classList.remove('is-deep-linked'), 2500);
+                    return;
+                }
+            }
+            setTimeout(tick, 300);
+        };
+        tick();
+    })();
+
 }());
 </script>
 

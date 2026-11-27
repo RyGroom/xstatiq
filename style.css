@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.59
+Version: 9.60
 Text Domain: statsight
 */
 
@@ -10627,60 +10627,129 @@ ul.products li.product .button:hover {
 @media (max-width: 640px) { .aip-sums { grid-template-columns: 1fr; } }
 
 
-/* ── Live Tracker (page-live.php): same palette as AI Picks; green progress, amber/red warnings ─────────── */
-.lvt-page { display: flex; flex-direction: column; gap: var(--spacing-lg); }
-.lvt-title-dot { display: inline-block; margin-right: 10px; vertical-align: middle; background: #22c55e; }
-#lvt-body { display: flex; flex-direction: column; gap: 28px; }
-.lvt-section { display: flex; flex-direction: column; gap: 12px; }
-.lvt-h2 { margin: 0; font-size: 1rem; font-weight: 600; color: #f5f5f5; }
-.lvt-dim { color: #737373; font-weight: 400; }
-.lvt-controls { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #262626; padding-top: 20px; }
-.lvt-tools { display: flex; gap: 8px; flex-wrap: wrap; }
-.lvt-search, .lvt-sort { padding: 8px 12px; background: #141414; border: 1px solid #262626; border-radius: 8px;
-    color: #f5f5f5; font: inherit; font-size: 0.875rem; }
-.lvt-search { flex: 1 1 220px; min-width: 0; }
-.lvt-search:focus, .lvt-sort:focus { outline: none; border-color: #525252; }
+/* ── Live Tracker (page-live.php), Claude Design "Live Tracker v2": groups by status, cards with a status-tinted
+      header band, mono numbers. Status colours: over #22c55e, under #f87171, even #9aa0aa; accent #4c8dff. ─────── */
+.lvt { max-width: 1320px; margin: 0 auto; padding: 24px 32px 48px; display: flex; flex-direction: column; gap: 24px; color: #e8eaed; }
+.lvt-mono, .lvt-cur, .lvt-proj__v, .lvt-game__score b, .lvt-odds { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.lvt-strong { color: #e8eaed; font-weight: 600; }
+.lvt-head { display: flex; flex-direction: column; gap: 6px; }
+.lvt-title { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 1.6rem; font-weight: 700; }
+.lvt-sub { margin: 0; font-size: 0.9rem; color: #8b9099; max-width: 760px; }
+.lvt-pulse, .lvt-game__live i { width: 8px; height: 8px; border-radius: 50%; background: #f87171; animation: lvt-pulse 1.6s infinite; }
+@keyframes lvt-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.lvt-empty, .lvt-fine { margin: 0; color: #8b9099; }
+.lvt-fine { font-size: 12px; line-height: 1.6; color: #5b606a; max-width: 900px; }
+#lvt-body { display: flex; flex-direction: column; gap: 24px; }
 
-.lvt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
-.lvt-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: #141414;
-    border: 1px solid #262626; border-radius: 10px; min-width: 0; }
-.lvt-card__head { display: flex; align-items: flex-start; gap: 10px; }
-.lvt-card__who { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: 0.75rem; }
-.lvt-card__name { font-size: 0.9rem; font-weight: 600; color: #f5f5f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lvt-pin { padding: 0; border: 0; background: none; color: #525252; font-size: 1.05rem; line-height: 1.2; cursor: pointer; }
-.lvt-pin.is-on, .lvt-pin:hover { color: #f5f5f5; }
-.lvt-status { padding: 2px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; white-space: nowrap;
-    background: #1f1f1f; color: #a3a3a3; }
-.lvt-card.is-over .lvt-status, .lvt-card.is-ahead .lvt-status { background: rgba(34, 197, 94, 0.14); color: #22c55e; }
-.lvt-card.is-behind .lvt-status { background: rgba(239, 68, 68, 0.14); color: #f87171; }
-.lvt-lean { align-self: flex-start; padding: 2px 10px; border: 1px solid #404040; border-radius: 999px; font-size: 0.72rem; color: #f5f5f5; }
+/* sport tabs */
+.lvt-sports { display: flex; gap: 32px; border-bottom: 1px solid #1c1f26; }
+.lvt-sport { padding: 10px 2px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none;
+    font: inherit; font-size: 15px; font-weight: 600; color: #8b9099; cursor: pointer; }
+.lvt-sport.is-on { color: #4c8dff; border-bottom-color: #4c8dff; }
 
-.lvt-flags { display: flex; gap: 6px; flex-wrap: wrap; }
-.lvt-flag { padding: 2px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 600; cursor: help; }
-.lvt-flag--injury, .lvt-flag--returning { background: rgba(245, 158, 11, 0.14); color: #fbbf24; }
-.lvt-flag--fouls { background: rgba(239, 68, 68, 0.14); color: #f87171; }
-.lvt-flag--blowout { background: #1f1f1f; color: #a3a3a3; }
+/* filters */
+.lvt-filters { display: flex; flex-direction: column; gap: 14px; }
+.lvt-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.lvt-chip { padding: 7px 14px; border-radius: 999px; border: 1px solid #1f232b; background: transparent; color: #a6abb4;
+    font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.lvt-chip.is-on { background: #e8eaed; border-color: #e8eaed; color: #0a0c10; }
+.lvt-tools { display: flex; gap: 10px; flex-wrap: wrap; }
+.lvt-search { flex: 1 1 260px; min-width: 0; padding: 10px 14px; background: #12151b; border: 1px solid #1f232b; border-radius: 8px;
+    color: #e8eaed; font: inherit; font-size: 14px; outline: none; }
+.lvt-search::placeholder { color: #6b717c; }
+.lvt-search:focus { border-color: #4c8dff; }
+.lvt-sort { display: flex; align-items: center; gap: 10px; padding: 0 14px; background: #12151b; border: 1px solid #1f232b;
+    border-radius: 8px; font-size: 14px; color: #8b9099; }
+.lvt-sort select { padding: 10px 0; background: transparent; border: 0; color: #e8eaed; font: inherit; font-weight: 500; outline: none; cursor: pointer; }
+.lvt-sort select option { background: #12151b; }
 
-.lvt-stat { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.lvt-stat__now { font-size: 1.6rem; font-weight: 700; color: #f5f5f5; line-height: 1; }
-.lvt-stat__mk { font-size: 0.75rem; font-weight: 600; color: #a3a3a3; }
-.lvt-stat__line { margin-left: auto; font-size: 0.8rem; color: #a3a3a3; }
-.lvt-stat__line strong { color: #f5f5f5; }
+/* game strip */
+.lvt-games { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; }
+.lvt-game { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 190px; padding: 10px 16px; border-radius: 12px;
+    background: #12151b; border: 1px solid #1f232b; color: #e8eaed; font: inherit; text-align: left; cursor: pointer; }
+.lvt-game--all { min-width: 0; justify-content: center; padding: 12px 16px; font-size: 14px; font-weight: 600; }
+.lvt-game.is-on { background: #161b25; border-color: #4c8dff; }
+.lvt-game__live { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; color: #f87171; }
+.lvt-game__live i { width: 6px; height: 6px; }
+.lvt-game__live span { color: #8b9099; letter-spacing: 0; font-weight: 500; }
+.lvt-game__score { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; }
+.lvt-game__score em { font-style: normal; color: #3a3f49; }
+.lvt-game__score small { margin-left: auto; font-size: 12px; font-weight: 500; color: #6b717c; }
 
-.lvt-bar { position: relative; height: 6px; border-radius: 3px; background: #262626; overflow: visible; }
-.lvt-bar__fill { display: block; height: 100%; border-radius: 3px; background: #22c55e; }
-.lvt-card.is-behind .lvt-bar:not(.lvt-bar--time) .lvt-bar__fill { background: #f87171; }
-.lvt-card.is-even .lvt-bar:not(.lvt-bar--time) .lvt-bar__fill, .lvt-card:not([class*="is-"]) .lvt-bar__fill { background: #a3a3a3; }
-.lvt-bar__tick { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; background: #f5f5f5; border-radius: 1px; }
-.lvt-bar--time { height: 3px; }
-.lvt-bar--time .lvt-bar__fill { background: #525252; }
-.lvt-meta { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 0.75rem; color: #a3a3a3; }
-.lvt-meta strong { color: #f5f5f5; }
+/* groups */
+.lvt-group { display: flex; flex-direction: column; gap: 12px; }
+.lvt-group__head { display: flex; align-items: center; gap: 10px; }
+.lvt-group__head i { width: 8px; height: 8px; border-radius: 2px; }
+.lvt-group__head h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: #e8eaed; }
+.lvt-group__head span { font-size: 12px; color: #6b717c; }
+.lvt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+
+/* card */
+.lvt-card { --c: #9aa0aa; --tint: #1a1e26; display: flex; flex-direction: column; overflow: hidden; background: #12151b;
+    border: 1px solid #1f232b; border-radius: 14px; }
+.lvt-card--over { --c: #22c55e; --tint: #16301f; }
+.lvt-card--under { --c: #f87171; --tint: #33191b; }
+.lvt-band { position: relative; height: 92px; background: linear-gradient(180deg, var(--tint) 0%, #12151b 100%); border-bottom: 1px solid #1c1f26; }
+.lvt-shot { position: absolute; right: 40px; bottom: 0; width: 92px; height: 84px; border-radius: 46px 46px 0 0; overflow: hidden;
+    background: #181c24; display: grid; place-items: end center; }
+.lvt-shot img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.lvt-shot span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: #3a3f49; }
+.lvt-who { position: absolute; left: 16px; right: 142px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+.lvt-name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lvt-pos { font-size: 12px; color: #8b9099; }
+.lvt-pills { position: absolute; left: 16px; right: 142px; top: 12px; display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; }
+.lvt-pill { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; background: #1f232b; color: #a6abb4; cursor: default; }
+.lvt-pill[title] { cursor: help; }
+.lvt-pill--hot { background: #22c55e1f; color: #4ade80; }
+.lvt-pill--warn { background: #f5b83d1a; color: #f5b83d; }
+.lvt-pill--bad { background: #f871711f; color: #f87171; }
+.lvt-pill--lean { background: #4c8dff1f; color: #7aaaff; }
+.lvt-star { position: absolute; right: 12px; top: 8px; padding: 0; border: 0; background: none; color: #5b606a; font-size: 17px; cursor: pointer; }
+.lvt-star.is-on, .lvt-star:hover { color: #e8eaed; }
+
+.lvt-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.lvt-score { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.lvt-cur { font-size: 36px; font-weight: 700; line-height: 1; letter-spacing: -.02em; border-radius: 6px; padding: 0 4px; margin-left: -4px; }
+.lvt-cur.is-flash { animation: lvt-flash .9s ease; }
+@keyframes lvt-flash { 0% { background: #22c55e33; color: #4ade80; } 100% { background: transparent; color: #e8eaed; } }
+.lvt-of { font-size: 14px; color: #6b717c; margin-left: 6px; }
+.lvt-proj { text-align: right; display: flex; flex-direction: column; gap: 2px; }
+.lvt-proj__v { font-size: 17px; font-weight: 600; color: var(--c); }
+.lvt-proj__l { font-size: 11px; color: #6b717c; }
+.lvt-proj__l b { font-weight: 400; color: var(--c); }
+.lvt-bar { position: relative; height: 6px; border-radius: 3px; background: #1f232b; }
+.lvt-bar__proj, .lvt-bar__cur { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--c); transition: width .6s ease; }
+.lvt-bar__proj { opacity: .22; }
+.lvt-bar__line { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: #e8eaed; }
+.lvt-low { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8b9099; }
+.lvt-low i { width: 6px; height: 6px; border-radius: 50%; border: 1px solid #8b9099; }
+.lvt-sect { display: flex; flex-direction: column; gap: 7px; padding-top: 12px; border-top: 1px solid #1c1f26; }
+.lvt-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: #8b9099; }
+.lvt-row .lvt-mono { color: #e8eaed; font-weight: 600; }
+.lvt-note { font-size: 11px; color: #6b717c; }
+.lvt-note--group { font-size: 12px; max-width: 900px; margin: -4px 0 0; }
+.lvt-tbar { position: relative; height: 4px; border-radius: 2px; background: #1f232b; }
+.lvt-tbar__fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #4c8dff; }
+.lvt-tbar__tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #8b9099; }
+.lvt-hits { font-weight: 600; color: #e8eaed; }
+.lvt-hits.is-good { color: #4ade80; }
+.lvt-hits.is-bad { color: #f87171; }
+.lvt-spark { position: relative; height: 36px; display: flex; align-items: flex-end; gap: 3px; }
+.lvt-spark span { flex: 1; border-radius: 2px 2px 0 0; background: #2a303b; }
+.lvt-spark span.is-over { background: #4c8dff; }
+.lvt-spark i { position: absolute; left: -2px; right: -2px; height: 0; border-top: 1px dashed #e8eaedaa; }
+.lvt-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #8b9099; }
+.lvt-odds { font-weight: 600; padding: 5px 10px; border-radius: 6px; background: #4c8dff14; border: 1px solid #4c8dff33; color: #4c8dff; text-decoration: none; }
+a.lvt-odds:hover { color: #7aaaff; }
 
 @media (max-width: 640px) {
+    .lvt { padding: 16px 16px 40px; gap: 18px; }
     .lvt-grid { grid-template-columns: 1fr; }
-    .lvt-controls .aip-views { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
-    .lvt-controls .aip-view { white-space: nowrap; }
+    .lvt-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+    .lvt-chip { white-space: nowrap; }
+    .lvt-shot { right: 40px; width: 84px; height: 78px; }
+    .lvt-who, .lvt-pills { right: 132px; }
 }
-.lvt-time { display: flex; flex-direction: column; gap: 5px; font-size: 0.72rem; color: #737373; }
-.lvt-flag--sitting { background: rgba(239, 68, 68, 0.14); color: #f87171; }
+
+/* Props page row opened from a deep link (Live Tracker's odds buttons) */
+tr.is-deep-linked td { background: rgba(76, 141, 255, 0.14) !important; transition: background-color 0.6s ease; }
