@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.58
+Version: 9.59
 Text Domain: statsight
 */
 
@@ -10625,3 +10625,61 @@ ul.products li.product .button:hover {
 .aip-pager__btn { padding: 6px 14px; border: 1px solid #262626; border-radius: 999px; background: none; color: #f5f5f5; font: inherit; cursor: pointer; }
 .aip-pager__btn:disabled { color: #525252; cursor: default; }
 @media (max-width: 640px) { .aip-sums { grid-template-columns: 1fr; } }
+
+
+/* ── Live Tracker (page-live.php): same palette as AI Picks; green progress, amber/red warnings ─────────── */
+.lvt-page { display: flex; flex-direction: column; gap: var(--spacing-lg); }
+.lvt-title-dot { display: inline-block; margin-right: 10px; vertical-align: middle; background: #22c55e; }
+#lvt-body { display: flex; flex-direction: column; gap: 28px; }
+.lvt-section { display: flex; flex-direction: column; gap: 12px; }
+.lvt-h2 { margin: 0; font-size: 1rem; font-weight: 600; color: #f5f5f5; }
+.lvt-dim { color: #737373; font-weight: 400; }
+.lvt-controls { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #262626; padding-top: 20px; }
+.lvt-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.lvt-search, .lvt-sort { padding: 8px 12px; background: #141414; border: 1px solid #262626; border-radius: 8px;
+    color: #f5f5f5; font: inherit; font-size: 0.875rem; }
+.lvt-search { flex: 1 1 220px; min-width: 0; }
+.lvt-search:focus, .lvt-sort:focus { outline: none; border-color: #525252; }
+
+.lvt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.lvt-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: #141414;
+    border: 1px solid #262626; border-radius: 10px; min-width: 0; }
+.lvt-card__head { display: flex; align-items: flex-start; gap: 10px; }
+.lvt-card__who { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: 0.75rem; }
+.lvt-card__name { font-size: 0.9rem; font-weight: 600; color: #f5f5f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lvt-pin { padding: 0; border: 0; background: none; color: #525252; font-size: 1.05rem; line-height: 1.2; cursor: pointer; }
+.lvt-pin.is-on, .lvt-pin:hover { color: #f5f5f5; }
+.lvt-status { padding: 2px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; white-space: nowrap;
+    background: #1f1f1f; color: #a3a3a3; }
+.lvt-card.is-over .lvt-status, .lvt-card.is-ahead .lvt-status { background: rgba(34, 197, 94, 0.14); color: #22c55e; }
+.lvt-card.is-behind .lvt-status { background: rgba(239, 68, 68, 0.14); color: #f87171; }
+.lvt-lean { align-self: flex-start; padding: 2px 10px; border: 1px solid #404040; border-radius: 999px; font-size: 0.72rem; color: #f5f5f5; }
+
+.lvt-flags { display: flex; gap: 6px; flex-wrap: wrap; }
+.lvt-flag { padding: 2px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 600; cursor: help; }
+.lvt-flag--injury, .lvt-flag--returning { background: rgba(245, 158, 11, 0.14); color: #fbbf24; }
+.lvt-flag--fouls { background: rgba(239, 68, 68, 0.14); color: #f87171; }
+.lvt-flag--blowout { background: #1f1f1f; color: #a3a3a3; }
+
+.lvt-stat { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.lvt-stat__now { font-size: 1.6rem; font-weight: 700; color: #f5f5f5; line-height: 1; }
+.lvt-stat__mk { font-size: 0.75rem; font-weight: 600; color: #a3a3a3; }
+.lvt-stat__line { margin-left: auto; font-size: 0.8rem; color: #a3a3a3; }
+.lvt-stat__line strong { color: #f5f5f5; }
+
+.lvt-bar { position: relative; height: 6px; border-radius: 3px; background: #262626; overflow: visible; }
+.lvt-bar__fill { display: block; height: 100%; border-radius: 3px; background: #22c55e; }
+.lvt-card.is-behind .lvt-bar:not(.lvt-bar--time) .lvt-bar__fill { background: #f87171; }
+.lvt-card.is-even .lvt-bar:not(.lvt-bar--time) .lvt-bar__fill, .lvt-card:not([class*="is-"]) .lvt-bar__fill { background: #a3a3a3; }
+.lvt-bar__tick { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; background: #f5f5f5; border-radius: 1px; }
+.lvt-bar--time { height: 3px; }
+.lvt-bar--time .lvt-bar__fill { background: #525252; }
+.lvt-meta { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 0.75rem; color: #a3a3a3; }
+.lvt-meta strong { color: #f5f5f5; }
+
+@media (max-width: 640px) {
+    .lvt-grid { grid-template-columns: 1fr; }
+    .lvt-controls .aip-views { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+    .lvt-controls .aip-view { white-space: nowrap; }
+}
+.lvt-time { display: flex; flex-direction: column; gap: 5px; font-size: 0.72rem; color: #737373; }

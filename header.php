@@ -49,7 +49,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 'watchlist'  => 'Watchlist',
             ];
             // Pages shown in a dropdown under a top-level link (desktop: on hover/focus; mobile: indented below it).
-            $nav_children = [];
+            $nav_children = [ 'props' => [ 'live' => 'Live Tracker' ] ];
             if ( function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible() ) {
                 $nav_children['ask'] = [ 'ai-picks' => 'AI Picks' ];   // free page, so no plan tag
             }

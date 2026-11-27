@@ -73,14 +73,7 @@ function statsight_ai_picks_espn_box( string $sport, int $game_id ): ?array {
     if ( ! $path ) {
         return null;
     }
-    $key  = 'statsight_aip_box_' . $sport . '_' . $game_id;
-    $data = get_transient( $key );
-    if ( false === $data ) {
-        $r    = wp_remote_get( "https://site.api.espn.com/apis/site/v2/sports/$path/summary?event=$game_id", [ 'timeout' => 8 ] );
-        $data = ! is_wp_error( $r ) && wp_remote_retrieve_response_code( $r ) === 200
-            ? json_decode( wp_remote_retrieve_body( $r ), true ) : [];
-        set_transient( $key, $data ?: [], 45 );
-    }
+    $data = statsight_espn_summary( $path, $game_id );
     if ( ! $data ) {
         return null;
     }

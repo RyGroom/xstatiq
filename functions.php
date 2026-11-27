@@ -540,6 +540,7 @@ function statsight_plan_allows( string $required ): bool {
 /** Pages that need a paid plan: slug => [ plan, name used on the pricing page ]. */
 const STATSIGHT_PLAN_PAGES = [
     'best-value' => [ 'pro',   'Best Value' ],
+    'live'       => [ 'pro',   'Live Tracker' ],
     'ask'        => [ 'pro',   'Ask AI' ],
     'watchlist'  => [ 'sharp', 'The watchlist' ],
     'community'  => [ 'sharp', 'Community' ],
@@ -566,6 +567,7 @@ function statsight_plan_features(): array {
                 'Player intel &amp; hit rates',
                 'Odds history charts',
                 'Best Value finder',
+                'Live Tracker',
                 'AI analysis &amp; Ask AI',
                 'Arbitrage finder',
             ],
@@ -578,6 +580,7 @@ function statsight_plan_features(): array {
                 'Player intel &amp; hit rates',
                 'Odds history charts',
                 'Best Value finder &amp; Market view',
+                'Live Tracker: every live player vs his line',
                 'AI prop analysis &amp; Ask AI',
                 'Target-odds alerts on any prop',
             ],
@@ -6525,6 +6528,10 @@ function statsight_fetch_and_cache_props( string $sport, string $event_id, array
     // Write history snapshot then warm the cache.
     statsight_record_odds_snapshot( $event_id, $props, $data['commence_time'] ?? null, $live_stats, $force_snapshot );
     set_transient( 'statsight_props2_' . $event_id, $payload, STATSIGHT_PROPS_TTL );
+    // Live odds replace these at tip, so keep the last pregame main lines for the Live Tracker.
+    if ( strtotime( $data['commence_time'] ?? '' ) > time() ) {
+        set_transient( 'statsight_pregame_lines_' . $event_id, $flat_defaults, 18 * HOUR_IN_SECONDS );
+    }
 
     return $payload;
 }
@@ -11017,3 +11024,6 @@ require_once __DIR__ . '/inc/ask-ai.php';
 
 // AI Picks: the model's locked picks per game and its graded record (free; inc/ai-picks.php).
 require_once __DIR__ . '/inc/ai-picks.php';
+
+// Live Tracker: every live NBA player against his line, with warnings and highlights (Pro; inc/live-tracker.php).
+require_once __DIR__ . '/inc/live-tracker.php';
