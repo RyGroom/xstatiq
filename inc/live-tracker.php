@@ -791,7 +791,7 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
 /**
  * Highlights: players running hot whose projection is over the live line, and slow starters late in the game
  * whose projection is under it. Ranked by how far the projection is from the line, in rough standard deviations
- * (yardage lines are wider than counts). Anytime TD is yes/no, so it's left out.
+ * (yardage lines are wider than counts), every stat for every player. Anytime TD is yes/no, so it's left out.
  */
 function statsight_live_highlights( array $rows, array $cfg ): array {
     $out = [];
@@ -818,15 +818,7 @@ function statsight_live_highlights( array $rows, array $cfg ): array {
         }
     }
     usort( $out, fn( $a, $b ) => $b['score'] <=> $a['score'] );
-    // one highlight per player
-    $seen = [];
-    $out  = array_values( array_filter( $out, function ( $h ) use ( &$seen ) {
-        if ( isset( $seen[ $h['pid'] ] ) ) {
-            return false;
-        }
-        return $seen[ $h['pid'] ] = true;
-    } ) );
-    return array_slice( $out, 0, 6 );
+    return $out;                                                     // the page shows the top 6 for the stat picked
 }
 
 // ---------------------------------------------------------------- the tracker's own record

@@ -297,7 +297,8 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         const by   = k => list.filter(p => status(p.markets[mk]).k === k);
 
         let html = strip;
-        const hl = (d.highlights || []).filter(h => byId[h.pid] && inGame(byId[h.pid]) && match(byId[h.pid]));
+        // highlights for the stat picked (strongest first, as the server sends them)
+        const hl = (d.highlights || []).filter(h => h.market === mk && byId[h.pid] && inGame(byId[h.pid]) && match(byId[h.pid])).slice(0, 6);
         if (hl.length) {
             const note = d.tested
                 ? 'Running well ahead of his usual pace and projected over the line, or a slow starter late in the game projected under it. Since Oct 20, overs in the first spot beat our promised hit rate by 2–5 points, and slow starters with under 24 minutes left mostly stayed under. One month of data.'
@@ -305,7 +306,7 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
             html += group('Highlights', '#4c8dff', hl.map(h => byId[h.pid]), mk, note, Object.fromEntries(hl.map(h => [h.pid, h])));
         }
         // a player already shown above for this stat (highlighted or pinned) isn't repeated in the status groups
-        const above = new Set([...hl.filter(h => h.market === mk).map(h => h.pid), ...list.filter(p => pins.has(pinKey(p))).map(p => p.pid)]);
+        const above = new Set([...hl.map(h => h.pid), ...list.filter(p => pins.has(pinKey(p))).map(p => p.pid)]);
         const rest  = k => by(k).filter(p => !above.has(p.pid));
         html += group('Your players', '#4c8dff', list.filter(p => pins.has(pinKey(p))), mk);
         html += group('Tracking over', COLOR.over, rest('over'), mk);
