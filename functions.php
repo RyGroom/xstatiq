@@ -7316,7 +7316,7 @@ function statsight_ajax_get_best_value(): void {
     }
 
     $et_date   = ( new DateTime( 'now', new DateTimeZone( 'America/New_York' ) ) )->format( 'Y-m-d' );
-    $cache_key = 'statsight_bestvalue5_' . $sport . '_' . $et_date;
+    $cache_key = 'statsight_bestvalue6_' . $sport . '_' . $et_date;
     $cached    = get_transient( $cache_key );
     if ( false !== $cached ) {
         wp_send_json_success( $cached );
@@ -7374,6 +7374,11 @@ function statsight_ajax_get_best_value(): void {
     }
     $all_markets    = array_unique( $all_markets );
     $market_labels  = statsight_market_labels();
+    // market => props-page category, for the "Open prop" deep link
+    $cat_of = [];
+    foreach ( $categories as $cat_key => $cat ) {
+        foreach ( $cat['markets'] as $m ) $cat_of[ preg_replace( '/_alternate$/', '', $m ) ] ??= $cat_key;
+    }
     $book_order     = [ 'fanduel', 'draftkings', 'betmgm', 'caesars', 'bet365', 'fanatics' ];
 
     // ── Step 3: fetch props for each event and compute discrepancies ─────────
@@ -7579,10 +7584,15 @@ function statsight_ajax_get_best_value(): void {
                         array_keys( $bk_data )
                     ),
                     'best_book_key' => $best_bk,
+                    'cat'           => $cat_of[ $mk ] ?? '',
+                    '_lk'           => $default_lk,
                 ];
             }
         }
+        statsight_best_value_price_ages( $event_id, $discrepancies );
     }
+    foreach ( $discrepancies as &$d ) unset( $d['_lk'] );
+    unset( $d );
 
     // Sort by edge descending
     usort( $discrepancies, fn( $a, $b ) => $b['edge'] <=> $a['edge'] );
@@ -7592,6 +7602,52 @@ function statsight_ajax_get_best_value(): void {
     wp_send_json_success( $discrepancies );
 }
 add_action( 'wp_ajax_statsight_get_best_value',        'statsight_ajax_get_best_value' );
+
+/**
+ * How long each book's current price has stood, for Best Value's confidence score (an old best price is often a
+ * stale line the book hasn't moved yet). Odds history only records changes, so the oldest row of the newest run
+ * showing today's price is when the book posted it. Adds 'age_o' / 'age_u' (minutes, or null when unknown) to each
+ * all_odds entry of this event's rows.
+ */
+function statsight_best_value_price_ages( string $event_id, array &$rows ): void {
+    global $wpdb;
+    $mine    = array_keys( array_filter( $rows, fn( $r ) => $r['event_id'] === $event_id && ! isset( $r['all_odds'][0]['age_o'] ) ) );
+    if ( ! $mine ) return;
+    $players = array_values( array_unique( array_map( fn( $i ) => $rows[ $i ]['player'], $mine ) ) );
+    $table   = $wpdb->prefix . 'statsight_odds_history';
+    $hist    = $wpdb->get_results( $wpdb->prepare(
+        "SELECT market_key, player, line, book_key, over_odds, under_odds, recorded_at FROM {$table}
+          WHERE event_id = %s AND player IN (" . implode( ',', array_fill( 0, count( $players ), '%s' ) ) . ')
+          ORDER BY recorded_at DESC',
+        $event_id, ...$players
+    ), ARRAY_A ) ?: [];
+
+    // Yes/no props are stored as "yn" or "0.5"; numeric lines as "24.5".
+    $norm = fn( $l ) => ( $l === 'yn' || $l === 'Yes' || (string) $l === '0.5' ) ? 'yn' : ( is_numeric( $l ) ? number_format( (float) $l, 1, '.', '' ) : (string) $l );
+    $runs = [];   // key => rows newest first
+    foreach ( $hist as $h ) {
+        $runs[ $h['player'] . '|' . preg_replace( '/_alternate$/', '', $h['market_key'] ) . '|' . $norm( $h['line'] ) . '|' . $h['book_key'] ][] = $h;
+    }
+    $now = time();
+    $age = function ( array $list, string $col, $current ) use ( $now ): ?int {
+        if ( $current === null || ! $list || (int) $list[0][ $col ] !== (int) $current ) return null;
+        $since = null;
+        foreach ( $list as $h ) {
+            if ( $h[ $col ] === null || (int) $h[ $col ] !== (int) $current ) break;
+            $since = $h['recorded_at'];
+        }
+        return $since ? max( 0, (int) round( ( $now - strtotime( $since . ' UTC' ) ) / 60 ) ) : null;
+    };
+    foreach ( $mine as $i ) {
+        $r = &$rows[ $i ];
+        foreach ( $r['all_odds'] as &$o ) {
+            $list       = $runs[ $r['player'] . '|' . preg_replace( '/_alternate$/', '', $r['market_key'] ) . '|' . $norm( $r['_lk'] ) . '|' . $o['book'] ] ?? [];
+            $o['age_o'] = $age( $list, 'over_odds', $o['odds'] );
+            $o['age_u'] = $age( $list, 'under_odds', $o['under'] );
+        }
+        unset( $o, $r );
+    }
+}
 add_action( 'wp_ajax_nopriv_statsight_get_best_value', 'statsight_ajax_get_best_value' );
 
 // ── Bet Tracker AJAX Handlers ──────────────────────────────────────────────
