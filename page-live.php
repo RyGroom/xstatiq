@@ -296,18 +296,21 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         const list = d.players.filter(p => inGame(p) && match(p) && rel(p)).sort(sorters[state.sort]);
         const by   = k => list.filter(p => status(p.markets[mk]).k === k);
 
-        let html = strip;
-        // highlights for the stat picked (strongest first, as the server sends them)
-        const hl = (d.highlights || []).filter(h => h.market === mk && byId[h.pid] && inGame(byId[h.pid]) && match(byId[h.pid])).slice(0, 6);
+        // Highlights sit above the filters and ignore them: the strongest spots right now across every stat and game,
+        // one per player (the server sends them strongest first).
+        const seenHl = new Set();
+        const hl = (d.highlights || []).filter(h => byId[h.pid] && !seenHl.has(h.pid) && seenHl.add(h.pid)).slice(0, 6);
+        let top = '';
         if (hl.length) {
             const note = d.tested
-                ? 'Running well ahead of his usual pace and projected over the line, or a slow starter late in the game projected under it. Since Oct 20, overs in the first spot beat our promised hit rate by 2–5 points, and slow starters with under 24 minutes left mostly stayed under. One month of data.'
-                : `The same two spots as basketball. There's no graded live record for ${esc(d.label)} yet, so treat these as a heads-up, not a lean.`;
-            html += group('Highlights', '#4c8dff', hl.map(h => byId[h.pid]), mk, note, Object.fromEntries(hl.map(h => [h.pid, h])));
+                ? 'The strongest spots right now, across every stat and game: running well ahead of his usual pace and projected over the line, or a slow starter late in the game projected under it. Since Oct 20, overs in the first spot beat our promised hit rate by 2–5 points, and slow starters with under 24 minutes left mostly stayed under. One month of data.'
+                : `The strongest spots right now, across every stat and game, using the same two rules as basketball. There's no graded live record for ${esc(d.label)} yet, so treat these as a heads-up, not a lean.`;
+            top = group('Highlights', '#4c8dff', hl.map(h => byId[h.pid]), mk, note, Object.fromEntries(hl.map(h => [h.pid, h])));
         }
-        // a player already shown above for this stat (highlighted or pinned) isn't repeated in the status groups
-        const above = new Set([...hl.map(h => h.pid), ...list.filter(p => pins.has(pinKey(p))).map(p => p.pid)]);
+        // below the filters: pinned players, then the status groups (a player shown above for this same stat isn't repeated)
+        const above = new Set([...hl.filter(h => h.market === mk).map(h => h.pid), ...list.filter(p => pins.has(pinKey(p))).map(p => p.pid)]);
         const rest  = k => by(k).filter(p => !above.has(p.pid));
+        let html = strip;
         html += group('Your players', '#4c8dff', list.filter(p => pins.has(pinKey(p))), mk);
         html += group('Tracking over', COLOR.over, rest('over'), mk);
         html += group('On the line / too early', COLOR.even, rest('even'), mk);
@@ -316,7 +319,7 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         if (!list.length) html += '<p class="lvt-empty">No players match.</p>';
 
         const focused = document.activeElement && document.activeElement.classList.contains('lvt-search');
-        body.innerHTML = `<div class="lvt-filters">${tabs}</div>${html}`;
+        body.innerHTML = `${top}<div class="lvt-filters">${tabs}</div>${html}`;
         wire();
         if (focused) { const s = body.querySelector('.lvt-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
     }
