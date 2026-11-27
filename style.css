@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.65
+Version: 9.66
 Text Domain: statsight
 */
 
@@ -10629,7 +10629,9 @@ ul.products li.product .button:hover {
 
 /* ── Live Tracker (page-live.php), Claude Design "Live Tracker v2": groups by status, cards with a status-tinted
       header band, mono numbers. Status colours: over #22c55e, under #f87171, even #9aa0aa; accent #4c8dff. ─────── */
-.lvt { max-width: 1320px; margin: 0 auto; padding: 24px 32px 48px; display: flex; flex-direction: column; gap: 24px; color: #e8eaed; }
+/* same width and side padding as the site container, so the page lines up with the nav (like .bv-page) */
+.lvt { max-width: var(--container-width); margin: 0 auto; padding: 0 var(--spacing-xl); display: flex; flex-direction: column; gap: 24px; color: #e8eaed; }
+@media (max-width: 768px) { .lvt { padding: 0 var(--spacing-md); } }
 .lvt-mono, .lvt-cur, .lvt-proj__v, .lvt-game__score b, .lvt-odds { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .lvt-strong { color: #e8eaed; font-weight: 600; }
 .lvt-head { display: flex; flex-direction: column; gap: 6px; }
@@ -10763,7 +10765,7 @@ a.lvt-odds:hover { color: #7aaaff; }
 a.lvt-odds:hover { color: #e8eaed; border-color: #3a3f49; }
 
 @media (max-width: 640px) {
-    .lvt { padding: 16px 16px 40px; gap: 18px; }
+    .lvt { gap: 18px; }
     .lvt-grid { grid-template-columns: 1fr; }
     .lvt-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
     .lvt-chip { white-space: nowrap; }
