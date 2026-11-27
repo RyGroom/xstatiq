@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.62
+Version: 9.63
 Text Domain: statsight
 */
 
@@ -10689,15 +10689,19 @@ ul.products li.product .button:hover {
     border: 1px solid #1f232b; border-radius: 14px; }
 .lvt-card--over { --c: #22c55e; --tint: #16301f; }
 .lvt-card--under { --c: #f87171; --tint: #33191b; }
-.lvt-band { position: relative; height: 92px; background: linear-gradient(180deg, var(--tint) 0%, #12151b 100%); border-bottom: 1px solid #1c1f26; }
+/* header band: pills at the top, name and position at the bottom with at least 10px between; long names wrap to a
+   second line and the band grows (the headshot stays on its bottom edge) */
+.lvt-band { position: relative; min-height: 92px; box-sizing: border-box; padding: 12px 142px 12px 16px; display: flex; flex-direction: column;
+    justify-content: flex-end; gap: 10px; background: linear-gradient(180deg, var(--tint) 0%, #12151b 100%); border-bottom: 1px solid #1c1f26; }
 .lvt-shot { position: absolute; right: 40px; bottom: 0; width: 92px; height: 84px; border-radius: 46px 46px 0 0; overflow: hidden;
     background: #181c24; display: grid; place-items: end center; }
 .lvt-shot img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
 .lvt-shot span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: #3a3f49; }
-.lvt-who { position: absolute; left: 16px; right: 142px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
-.lvt-name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lvt-who { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 4px; }
+.lvt-name { font-size: 16px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .lvt-pos { font-size: 12px; color: #8b9099; }
-.lvt-pills { position: absolute; left: 16px; right: 142px; top: 12px; display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; }
+.lvt-pills { order: -1; position: relative; z-index: 1; margin-bottom: auto; display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; }
+.lvt-pills:empty { display: none; }
 .lvt-pill { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; background: #1f232b; color: #a6abb4; cursor: default; }
 .lvt-pill[title] { cursor: help; }
 .lvt-pill--hot { background: #22c55e1f; color: #4ade80; }
@@ -10752,7 +10756,7 @@ a.lvt-odds:hover { color: #e8eaed; border-color: #3a3f49; }
     .lvt-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
     .lvt-chip { white-space: nowrap; }
     .lvt-shot { right: 40px; width: 84px; height: 78px; }
-    .lvt-who, .lvt-pills { right: 132px; }
+    .lvt-band { padding-right: 132px; }
 }
 
 /* Props page row opened from a deep link (Live Tracker's odds buttons) */
