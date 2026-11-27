@@ -287,7 +287,11 @@ function statsight_live_history_nfl( array $player_ids, array $game_ids = [] ): 
     return $out;
 }
 
-/** Today's injury-report entry per player (engine slate_games.outs) for the given games. */
+/**
+ * Today's injury-report entry per player (engine slate_games.outs) for the given games: anyone not Active, plus
+ * Active players whose note mentions a minutes restriction ('restriction' => the cap in minutes, or true if the
+ * note gives none).
+ */
 function statsight_live_report( string $sport, array $game_ids ): array {
     global $wpdb;
     if ( ! $game_ids ) {
@@ -298,10 +302,51 @@ function statsight_live_report( string $sport, array $game_ids ): array {
     foreach ( $wpdb->get_col( $wpdb->prepare( 'SELECT outs FROM ' . statsight_ask_table( 'slate_games' ) . " WHERE sport = %s AND game_id IN ($ids)", $sport ) ) ?: [] as $json ) {
         foreach ( json_decode( (string) $json, true ) ?: [] as $list ) {
             foreach ( $list as $o ) {
-                if ( ! empty( $o['player_id'] ) && ( $o['status'] ?? 'Active' ) !== 'Active' ) {
-                    $out[ (int) $o['player_id'] ] = [ 'status' => $o['status'], 'comment' => (string) ( $o['comment'] ?? '' ) ];
+                if ( empty( $o['player_id'] ) ) {
+                    continue;
+                }
+                $note = (string) ( $o['comment'] ?? '' );
+                $cap  = null;
+                if ( preg_match( '/minutes?[ -](restriction|limit)|limited minutes|restricted minutes|minutes will be (limited|monitored)/i', $note ) ) {
+                    $cap = preg_match( '/\b([1-3]\d)(?:\s*(?:-|to)\s*[1-3]\d)?\s*minutes\b/i', $note, $n ) ? (int) $n[1] : true;
+                }
+                $status = (string) ( $o['status'] ?? 'Active' );
+                if ( 'Active' !== $status || $cap ) {
+                    $out[ (int) $o['player_id'] ] = [ 'status' => $status, 'comment' => $note, 'restriction' => $cap ];
                 }
             }
+        }
+    }
+    return $out;
+}
+
+/**
+ * In-game injury news from the engine's injury feed (refreshed every 10 minutes during games): the latest note per
+ * player fetched after his game started that says he won't return ('out') or is questionable / doubtful to
+ * return ('iffy'), with when the note was first seen. The caller keeps only notes first seen after that player's
+ * game started that name no other weekday (older notes describe earlier games).
+ *
+ * @param array $starts ESPN game id => start time (UTC, any strtotime format).
+ */
+function statsight_live_in_game_news( string $sport, array $starts ): array {
+    global $wpdb;
+    if ( ! $starts ) {
+        return [];
+    }
+    $from = gmdate( 'Y-m-d H:i:s', (int) min( array_map( 'strtotime', $starts ) ) );
+    // the feed re-saves the same note on later fetches, so judge each note by when it was first seen
+    $rows = $wpdb->get_results( $wpdb->prepare(
+        'SELECT i.player_id, i.comment, MIN(i.fetched_at) first_seen FROM ' . statsight_ask_table( 'injuries' ) . " i
+         WHERE i.sport = %s AND i.comment REGEXP 'return|rest of|remainder of|exited|left (the|tonight|today)'
+         GROUP BY i.player_id, i.comment HAVING first_seen >= %s ORDER BY first_seen",
+        $sport, $from
+    ) ) ?: [];
+    $out = [];
+    foreach ( $rows as $r ) {
+        if ( preg_match( "/(won't|will not|didn't|did not|not expected to|unable to) return|ruled out for the (rest|remainder)|done for the (night|day|game)/i", $r->comment ) ) {
+            $out[ (int) $r->player_id ] = [ 'out', $r->comment, $r->first_seen ];
+        } elseif ( preg_match( '/(questionable|doubtful|uncertain) to return|exited|left (the|tonight|today)/i', $r->comment ) ) {
+            $out[ (int) $r->player_id ] = [ 'iffy', $r->comment, $r->first_seen ];
         }
     }
     return $out;
@@ -325,7 +370,8 @@ function statsight_live_lines( array $cfg, string $home, string $away ): array {
             $out  = [];
             foreach ( $cfg['markets'] as $mk => [ $api ] ) {
                 foreach ( $live['default_lines'][ $api ] ?? [] as $player => $line ) {
-                    $books = $live['props'][ $api ][ $player ][ $line ] ?? [];
+                    // books lagging the freshest one on this market (2+ min live) show prices that are gone
+                    $books = statsight_fresh_book_data( $live, $api, $live['props'][ $api ][ $player ][ $line ] ?? [], $ev['commence_time'] ?? '' );
                     $over  = array_filter( array_column( $books, 'over' ), 'is_numeric' );
                     $under = array_filter( array_column( $books, 'under' ), 'is_numeric' );
                     $out[ statsight_normalize_name( $player ) ][ $mk ]['live'] = [
@@ -344,6 +390,40 @@ function statsight_live_lines( array $cfg, string $home, string $away ): array {
     return [ 'lines' => [], 'updated' => 0 ];
 }
 
+/**
+ * NBA: starters who checked out and haven't been in a play since, from ESPN's play-by-play ("X enters the game for
+ * Y"; any later play naming him, or him entering, means he's back). Returns athlete id => [ "8:10 2nd", game
+ * minutes off ]. 14+ game minutes: replaying 60 finished games, starters off 10+ minutes came back within 8 more
+ * minutes two times in three (a normal rest); off 15+, none did.
+ */
+function statsight_live_nba_sitting( array $sum, float $played_now, array $box ): array {
+    $at  = fn( array $pl ) => ( ( $n = (int) ( $pl['period']['number'] ?? 1 ) ) <= 4 ? ( $n - 1 ) * 12 + 12 : 48 + ( $n - 4 ) * 5 )
+                              - ( preg_match( '/^(\d+):(\d+)/', (string) ( $pl['clock']['displayValue'] ?? '' ), $c ) ? (int) $c[1] + (int) $c[2] / 60
+                                : (float) ( $pl['clock']['displayValue'] ?? 0 ) / 60 );
+    $ord = [ 1 => '1st', 2 => '2nd', 3 => '3rd', 4 => '4th' ];
+    $out = [];
+    foreach ( $sum['plays'] ?? [] as $pl ) {
+        $ids = array_map( fn( $x ) => (int) ( $x['athlete']['id'] ?? 0 ), $pl['participants'] ?? [] );
+        if ( ( $pl['type']['text'] ?? '' ) === 'Substitution' && count( $ids ) >= 2 ) {
+            unset( $out[ $ids[0] ] );                                // entering
+            $n = (int) ( $pl['period']['number'] ?? 1 );
+            $out[ $ids[1] ] = [ ( $pl['clock']['displayValue'] ?? '' ) . ' ' . ( $ord[ $n ] ?? ( $n - 4 ) . 'OT' ), $at( $pl ) ];
+            continue;
+        }
+        foreach ( $ids as $id ) {
+            unset( $out[ $id ] );                                    // in a play: he's on the floor
+        }
+    }
+    $res = [];
+    foreach ( $out as $id => [ $label, $t ] ) {
+        $off = round( $played_now - $t, 1 );
+        if ( $off >= 14 && ! empty( $box[ $id ]['starter'] ) ) {
+            $res[ $id ] = [ $label, $off ];
+        }
+    }
+    return $res;
+}
+
 /** NBA box-score line for one athlete (keys => values) as our stats plus minutes and fouls. */
 function statsight_live_box_nba( array $v ): array {
     $made = explode( '-', (string) ( $v['threePointFieldGoalsMade-threePointFieldGoalsAttempted'] ?? '0-0' ) );
@@ -351,6 +431,43 @@ function statsight_live_box_nba( array $v ): array {
               'fg3m' => (int) $made[0] ];
     $s['pra'] = $s['pts'] + $s['reb'] + $s['ast'];
     return [ 'stats' => $s, 'min' => (float) ( $v['minutes'] ?? 0 ), 'pf' => (int) ( $v['fouls'] ?? 0 ) ];
+}
+
+/**
+ * One team's block of an ESPN box score as athlete id => [ name, stats (our market keys), and for NBA min, pf,
+ * starter ]. NFL lists a player once per stat group (passing, rushing, receiving), so those are merged.
+ */
+function statsight_live_box_block( string $sport, array $block ): array {
+    $by_pid = [];
+    foreach ( $block['statistics'] ?? [] as $st ) {
+        $keys = $st['keys'] ?? [];
+        $cat  = (string) ( $st['type'] ?? $st['name'] ?? '' );
+        foreach ( $st['athletes'] ?? [] as $a ) {
+            $pid = (int) ( $a['athlete']['id'] ?? 0 );
+            $raw = $a['stats'] ?? [];
+            if ( ! $pid || ( $a['didNotPlay'] ?? false ) || ! $raw ) {
+                continue;
+            }
+            $v = array_combine( array_slice( $keys, 0, count( $raw ) ), array_slice( $raw, 0, count( $keys ) ) );
+            if ( 'nba' === $sport ) {
+                $by_pid[ $pid ] = statsight_live_box_nba( $v ) + [ 'starter' => (bool) ( $a['starter'] ?? false ) ];
+            } elseif ( in_array( $cat, [ 'passing', 'rushing', 'receiving' ], true ) ) {
+                $by_pid[ $pid ]['stats'] = array_merge( $by_pid[ $pid ]['stats'] ?? [], statsight_ai_picks_box_stats( 'nfl', $cat, $v ) );
+            } else {
+                continue;
+            }
+            $by_pid[ $pid ]['name'] = $a['athlete']['displayName'] ?? '';
+        }
+    }
+    if ( 'nfl' === $sport ) {
+        foreach ( $by_pid as &$b ) {
+            $s       = $b['stats'] + array_fill_keys( [ 'pass_yds', 'pass_att', 'pass_cmp', 'pass_td', 'rush_yds', 'rush_att', 'rush_td', 'rec', 'rec_yds', 'rec_td' ], 0 );
+            $s['td'] = $s['rush_td'] + $s['rec_td'];
+            $b       = [ 'stats' => array_intersect_key( $s, STATSIGHT_LIVE_SPORTS['nfl']['markets'] ), 'name' => $b['name'] ];
+        }
+        unset( $b );
+    }
+    return $by_pid;
 }
 
 /**
@@ -385,11 +502,15 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
     }
 
     $report    = statsight_live_report( $sport, $games );
+    $starts    = [];                                                // game id => start, for in-game injury news
     $players   = [];
     $out_games = [];
     foreach ( $games as $gid ) {
         $sum   = statsight_espn_summary( $cfg['path'], $gid );
         $comp  = $sum['header']['competitions'][0] ?? [];
+        if ( ! empty( $comp['date'] ) ) {
+            $starts[ $gid ] = $comp['date'];
+        }
         $clock = statsight_live_clock( $sb_status[ $gid ] ?? $comp['status'] ?? [], $cfg );
         $teams = [];
         foreach ( $comp['competitors'] ?? [] as $c ) {
@@ -407,32 +528,12 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
             $tid    = (string) ( $block['team']['id'] ?? '' );
             $team   = $teams[ $tid ] ?? [ 'abbr' => '', 'score' => 0 ];
             $opp    = current( array_filter( $teams, fn( $t, $k ) => $k !== $tid, ARRAY_FILTER_USE_BOTH ) ) ?: [ 'score' => 0 ];
-            $by_pid = [];                                            // NFL lists a player once per stat group
-            foreach ( $block['statistics'] ?? [] as $st ) {
-                $keys = $st['keys'] ?? [];
-                $cat  = (string) ( $st['type'] ?? $st['name'] ?? '' );
-                foreach ( $st['athletes'] ?? [] as $a ) {
-                    $pid = (int) ( $a['athlete']['id'] ?? 0 );
-                    $raw = $a['stats'] ?? [];
-                    if ( ! $pid || ( $a['didNotPlay'] ?? false ) || ! $raw ) {
-                        continue;
-                    }
-                    $v = array_combine( array_slice( $keys, 0, count( $raw ) ), array_slice( $raw, 0, count( $keys ) ) );
-                    if ( 'nba' === $sport ) {
-                        $by_pid[ $pid ] = statsight_live_box_nba( $v ) + [ 'starter' => (bool) ( $a['starter'] ?? false ) ];
-                    } elseif ( in_array( $cat, [ 'passing', 'rushing', 'receiving' ], true ) ) {
-                        $by_pid[ $pid ]['stats'] = array_merge( $by_pid[ $pid ]['stats'] ?? [], statsight_ai_picks_box_stats( 'nfl', $cat, $v ) );
-                    } else {
-                        continue;
-                    }
-                    $by_pid[ $pid ]['name'] = $a['athlete']['displayName'] ?? '';
-                }
-            }
+            $by_pid = statsight_live_box_block( $sport, $block );
+            $sitting = 'nba' === $sport && 'in' === ( ( $sb_status[ $gid ] ?? $comp['status'] ?? [] )['type']['state'] ?? '' )
+                ? statsight_live_nba_sitting( $sum, $clock['played'], $by_pid ) : [];
             foreach ( $by_pid as $pid => $b ) {
-                if ( 'nfl' === $sport ) {
-                    $s     = $b['stats'] + array_fill_keys( [ 'pass_yds', 'pass_att', 'pass_cmp', 'pass_td', 'rush_yds', 'rush_att', 'rush_td', 'rec', 'rec_yds', 'rec_td' ], 0 );
-                    $s['td'] = $s['rush_td'] + $s['rec_td'];
-                    $b     = [ 'stats' => array_intersect_key( $s, $cfg['markets'] ), 'name' => $b['name'] ];
+                if ( isset( $sitting[ $pid ] ) ) {
+                    $b['sitting'] = $sitting[ $pid ];
                 }
                 $players[] = $b + [
                     'pid'    => $pid,
@@ -446,6 +547,7 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
         }
     }
 
+    $news    = statsight_live_in_game_news( $sport, $starts );
     $history = 'nba' === $sport ? statsight_live_history_nba( array_column( $players, 'pid' ), $games )
                                 : statsight_live_history_nfl( array_column( $players, 'pid' ), $games );
     $rows    = [];
@@ -456,8 +558,9 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
         $frac_left = $clock['total'] > 0 ? $clock['left'] / $clock['total'] : 0;
         $played    = 1 - $frac_left;
         $flags     = [];
-        if ( isset( $report[ $p['pid'] ] ) ) {
-            $flags[] = [ 'kind' => 'injury', 'label' => $report[ $p['pid'] ]['status'], 'detail' => $report[ $p['pid'] ]['comment'] ];
+        $rep = $report[ $p['pid'] ] ?? null;
+        if ( $rep && 'Active' !== $rep['status'] ) {
+            $flags[] = [ 'kind' => 'injury', 'label' => $rep['status'], 'detail' => $rep['comment'] ];
         }
         if ( $h['flag'] ) {
             $flags[] = $h['flag'];
@@ -472,9 +575,27 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
                 [ 'minutes_played' => $clock['played'], 'minutes_left' => $clock['left'], 'game_minutes' => $clock['total'] ],
                 $script, $trouble, $l10
             );
-            $finals = array_map( fn( $s ) => $s['projected_final'], $proj['stats'] );
-            $finals['pra'] = array_sum( array_map( fn( $k ) => $finals[ $k ] ?? 0, [ 'pts', 'reb', 'ast' ] ) );
+            $finals   = array_map( fn( $s ) => $s['projected_final'], $proj['stats'] );
             $min_left = $proj['expected_minutes_left'];
+            if ( ! empty( $rep['restriction'] ) ) {                  // cap his night at the restriction
+                $cap      = true === $rep['restriction'] ? 0.75 * ( $l10['minutes'] ?? 32 ) : (float) $rep['restriction'];
+                $allowed  = max( 0.0, $cap - $p['min'] );
+                if ( $min_left > $allowed ) {
+                    $k        = $min_left > 0 ? $allowed / $min_left : 0;
+                    $finals   = array_map( fn( $f, $mk ) => round( $p['stats'][ $mk ] + ( $f - $p['stats'][ $mk ] ) * $k, 1 ), $finals, array_keys( $finals ) );
+                    $finals   = array_combine( array_keys( $proj['stats'] ), $finals );
+                    $min_left = round( $allowed, 1 );
+                }
+                $flags[] = [ 'kind' => 'injury', 'label' => 'Minutes limit', 'detail' => ( true === $rep['restriction'] ? 'On a minutes restriction (projection assumes about '
+                             . round( $cap ) . ' total). ' : "Minutes restriction of about {$rep['restriction']} (projection capped there). " ) . $rep['comment'] ];
+            }
+            $finals['pra'] = array_sum( array_map( fn( $k ) => $finals[ $k ] ?? 0, [ 'pts', 'reb', 'ast' ] ) );
+            if ( isset( $p['sitting'] ) && $clock['left'] > 0 && 'blowout' !== $script ) {
+                [ $since, $off ] = $p['sitting'];
+                $flags[] = [ 'kind' => 'sitting', 'label' => 'Not playing ' . round( $off ) . ' min', 'detail' =>
+                    "Hasn't played since $since ({$off} game minutes), well past a normal rest for a starter. If he doesn't come back "
+                    . 'he finishes at his current numbers; check for injury news.' ];
+            }
             $done     = $p['min'] + $min_left > 0 ? $p['min'] / ( $p['min'] + $min_left ) : 0;
             $time     = round( $p['min'] ) . ' min' . ( ! empty( $l10['minutes'] ) ? ' of his usual ' . round( $l10['minutes'] ) : '' )
                       . ' · ~' . round( $min_left ) . ' left';
@@ -500,6 +621,23 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
                 $flags[] = [ 'kind' => 'blowout', 'label' => 'Blowout', 'detail' => $p['margin'] > 0
                     ? ( $starter ? 'His team is well ahead: regulars usually come out, so expect less from here.' : 'His team is well ahead: backups usually get extra snaps, mostly runs.' )
                     : ( $starter ? 'His team is well behind: regulars usually stay in and throw, though some come out late.' : 'His team is well behind: a few extra snaps for backups late.' ) ];
+            }
+        }
+
+        $item = $news[ $p['pid'] ] ?? null;
+        if ( $item && isset( $starts[ $p['game'] ] ) ) {             // this game's news only
+            $start = strtotime( $starts[ $p['game'] ] );
+            $day   = wp_date( 'l', $start, new DateTimeZone( 'America/New_York' ) );
+            $named = preg_match( '/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/', $item[1], $w ) ? $w[1] : $day;
+            $item  = strtotime( $item[2] . ' UTC' ) >= $start && $named === $day ? $item : null;
+        }
+        if ( $item && $clock['left'] > 0 ) {
+            [ $kind, $note ] = $item;
+            $flags[] = [ 'kind' => 'sitting', 'label' => 'out' === $kind ? "Won't return" : 'Hurt in game', 'detail' => $note ];
+            if ( 'out' === $kind ) {                                 // ruled out: he finishes where he is
+                $finals = array_map( fn( $mk ) => $p['stats'][ $mk ] ?? 0, array_combine( array_keys( $cfg['markets'] ), array_keys( $cfg['markets'] ) ) );
+                $time   = 'Out for the rest of the game';
+                $done   = 1.0;
             }
         }
 
@@ -547,6 +685,7 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
     ];
     if ( null === $game_ids ) {
         set_transient( "statsight_live_tracker_$sport", $data, 30 );
+        statsight_live_log( $sport, $rows, $data['highlights'] );
     }
     return $data;
 }
@@ -590,6 +729,176 @@ function statsight_live_highlights( array $rows, array $cfg ): array {
         return $seen[ $h['pid'] ] = true;
     } ) );
     return array_slice( $out, 0, 6 );
+}
+
+// ---------------------------------------------------------------- the tracker's own record
+
+const STATSIGHT_LIVE_SNAP_DB    = 1;
+const STATSIGHT_LIVE_SNAP_EVERY = 5 * MINUTE_IN_SECONDS;   // one snapshot of every card with a line per sport
+
+/** The snapshot table: what each card said (projection, badge, line, prices, highlight) and, after the final, the result. */
+function statsight_live_snap_table(): string {
+    global $wpdb;
+    $table = $wpdb->prefix . 'statsight_live_snaps';
+    if ( (int) get_option( 'statsight_live_snap_db', 0 ) < STATSIGHT_LIVE_SNAP_DB ) {
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        dbDelta( "CREATE TABLE {$table} (
+            id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            sport       VARCHAR(4)      NOT NULL,
+            game_id     BIGINT UNSIGNED NOT NULL,
+            player_id   BIGINT UNSIGNED NOT NULL,
+            player      VARCHAR(80)     NOT NULL,
+            market      VARCHAR(12)     NOT NULL,
+            recorded_at DATETIME        NOT NULL,
+            game_done   DECIMAL(4,3)    NOT NULL,
+            now_val     FLOAT           NOT NULL,
+            proj        FLOAT           NOT NULL,
+            line        FLOAT           NOT NULL,
+            over_odds   SMALLINT        NULL,
+            under_odds  SMALLINT        NULL,
+            badge       VARCHAR(6)      NOT NULL,
+            pace        FLOAT           NULL,
+            highlight   VARCHAR(5)      NULL,
+            flags       VARCHAR(80)     NULL,
+            actual      FLOAT           NULL,
+            result      VARCHAR(5)      NULL,
+            PRIMARY KEY  (id),
+            KEY idx_game (sport, game_id),
+            KEY idx_open (result, recorded_at)
+        ) {$wpdb->get_charset_collate()};" );
+        update_option( 'statsight_live_snap_db', STATSIGHT_LIVE_SNAP_DB );
+    }
+    return $table;
+}
+
+/** The card's badge, the same rule as the page: hit (already over), over / under (projection past the band), even. */
+function statsight_live_badge( string $market, float $now, float $proj, float $line ): string {
+    if ( $now > $line ) {
+        return 'hit';
+    }
+    $step = str_contains( $market, 'yds' ) ? max( 1.0, 0.08 * $line ) : 1.0;
+    return $proj - $line >= $step ? 'over' : ( $line - $proj >= $step ? 'under' : 'even' );
+}
+
+/** Save every card that has a live line, at most every five minutes per sport. */
+function statsight_live_log( string $sport, array $rows, array $highlights ): void {
+    global $wpdb;
+    if ( ! $rows || get_transient( "statsight_live_snap_at_$sport" ) ) {
+        return;
+    }
+    set_transient( "statsight_live_snap_at_$sport", 1, STATSIGHT_LIVE_SNAP_EVERY );
+    $table = statsight_live_snap_table();
+    $hl    = [];
+    foreach ( $highlights as $h ) {
+        $hl[ $h['pid'] . '|' . $h['market'] ] = $h['kind'];
+    }
+    $now  = current_time( 'mysql', true );
+    $odds = fn( $v ) => null === $v || '' === $v ? null : (int) $v;
+    $vals = [];
+    foreach ( $rows as $r ) {
+        if ( $r['game_left'] <= 0 ) {
+            continue;
+        }
+        foreach ( $r['markets'] as $mk => $m ) {
+            if ( empty( $m['line'] ) ) {
+                continue;
+            }
+            $line   = (float) $m['line']['line'];
+            $v      = fn( $x, string $fmt ) => null === $x ? 'NULL' : $wpdb->prepare( $fmt, $x );
+            $vals[] = '(' . implode( ',', [
+                $v( $sport, '%s' ), $v( $r['game'], '%d' ), $v( $r['pid'], '%d' ), $v( mb_substr( $r['name'], 0, 80 ), '%s' ), $v( $mk, '%s' ),
+                $v( $now, '%s' ), $v( $r['game_total'] ? 1 - $r['game_left'] / $r['game_total'] : 0, '%f' ), $v( $m['now'], '%f' ),
+                $v( $m['proj'], '%f' ), $v( $line, '%f' ), $v( $odds( $m['line']['over'] ), '%d' ), $v( $odds( $m['line']['under'] ), '%d' ),
+                $v( statsight_live_badge( $mk, (float) $m['now'], (float) $m['proj'], $line ), '%s' ), $v( $m['pace'], '%f' ),
+                $v( $hl[ $r['pid'] . '|' . $mk ] ?? null, '%s' ), $v( mb_substr( implode( ',', array_column( $r['flags'], 'kind' ) ), 0, 80 ) ?: null, '%s' ),
+            ] ) . ')';
+        }
+    }
+    foreach ( array_chunk( $vals, 300 ) as $chunk ) {
+        $wpdb->query( "INSERT INTO {$table} (sport, game_id, player_id, player, market, recorded_at, game_done, now_val, proj, line,
+            over_odds, under_odds, badge, pace, highlight, flags) VALUES " . implode( ',', $chunk ) );
+    }
+}
+
+/** Keep snapshots coming during games even when nobody has the page open (the live-odds cron runs every minute). */
+add_action( 'statsight_refresh_live_props', function (): void {
+    foreach ( array_keys( STATSIGHT_LIVE_SPORTS ) as $sport ) {
+        if ( ! get_transient( "statsight_live_snap_at_$sport" ) ) {
+            statsight_live_tracker_data( $sport );
+        }
+    }
+}, 20 );
+
+/**
+ * Grade snapshots once their game is final (hourly settlement cron): each player's final number from ESPN's box score.
+ * Over / under / push against the line; a player missing from the final box score, or a game still not final after
+ * two days, is void.
+ */
+function statsight_live_grade(): void {
+    global $wpdb;
+    $table = statsight_live_snap_table();
+    $open  = $wpdb->get_results( $wpdb->prepare(
+        "SELECT sport, game_id, MIN(recorded_at) first FROM {$table} WHERE result IS NULL AND recorded_at < %s GROUP BY sport, game_id LIMIT 40",
+        gmdate( 'Y-m-d H:i:s', time() - 2 * HOUR_IN_SECONDS )
+    ) ) ?: [];
+    foreach ( $open as $g ) {
+        $cfg = STATSIGHT_LIVE_SPORTS[ $g->sport ] ?? null;
+        if ( ! $cfg ) {
+            continue;
+        }
+        $sum   = statsight_espn_summary( $cfg['path'], (int) $g->game_id );
+        $state = $sum['header']['competitions'][0]['status']['type']['state'] ?? '';
+        if ( 'post' !== $state ) {
+            if ( strtotime( $g->first . ' UTC' ) < time() - 2 * DAY_IN_SECONDS ) {
+                $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET result = 'void' WHERE sport = %s AND game_id = %d AND result IS NULL", $g->sport, $g->game_id ) );
+            }
+            continue;
+        }
+        $final = [];
+        foreach ( $sum['boxscore']['players'] ?? [] as $block ) {
+            $final += statsight_live_box_block( $g->sport, $block );
+        }
+        foreach ( $wpdb->get_results( $wpdb->prepare(
+            "SELECT DISTINCT player_id, market FROM {$table} WHERE sport = %s AND game_id = %d AND result IS NULL", $g->sport, $g->game_id
+        ) ) ?: [] as $r ) {
+            $actual = $final[ (int) $r->player_id ]['stats'][ $r->market ] ?? null;
+            $wpdb->query( null === $actual
+                ? $wpdb->prepare( "UPDATE {$table} SET result = 'void' WHERE sport = %s AND game_id = %d AND player_id = %d AND market = %s AND result IS NULL",
+                    $g->sport, $g->game_id, $r->player_id, $r->market )
+                : $wpdb->prepare( "UPDATE {$table} SET actual = %f, result = IF(%f > line, 'over', IF(%f < line, 'under', 'push'))
+                    WHERE sport = %s AND game_id = %d AND player_id = %d AND market = %s AND result IS NULL",
+                    $actual, $actual, $actual, $g->sport, $g->game_id, $r->player_id, $r->market ) );
+        }
+    }
+}
+add_action( 'statsight_run_settlement', 'statsight_live_grade', 20 );
+
+/**
+ * The record: how often each badge and highlight was right, counting each player, market and badge once per game
+ * (the first time the card showed it, so a card that sat on "projected over" for an hour isn't counted twelve times).
+ * "Already over" and "on the line" make no call, so they aren't scored.
+ */
+function statsight_live_record( string $sport ): array {
+    global $wpdb;
+    $table = statsight_live_snap_table();
+    $rows  = $wpdb->get_results( $wpdb->prepare(
+        "SELECT badge, highlight, result FROM {$table} s
+         WHERE sport = %s AND result IN ('over', 'under') AND id = (SELECT MIN(id) FROM {$table} t
+               WHERE t.sport = s.sport AND t.game_id = s.game_id AND t.player_id = s.player_id AND t.market = s.market AND t.badge = s.badge)",
+        $sport
+    ) ) ?: [];
+    // what each one called: "projected over" and "running hot" say over; "projected under" and "too late" say under
+    $calls = [ 'badge_over' => 'over', 'badge_under' => 'under', 'highlight_hot' => 'over', 'highlight_late' => 'under' ];
+    $out   = [];
+    foreach ( $rows as $r ) {
+        foreach ( [ 'badge_' . $r->badge, 'highlight_' . $r->highlight ] as $k ) {
+            if ( isset( $calls[ $k ] ) ) {
+                $out[ $k ]['n']    = ( $out[ $k ]['n'] ?? 0 ) + 1;
+                $out[ $k ]['hits'] = ( $out[ $k ]['hits'] ?? 0 ) + ( $r->result === $calls[ $k ] ? 1 : 0 );
+            }
+        }
+    }
+    return $out;
 }
 
 /** AJAX: the tracker's data for one sport. Pro and up (admins always). */

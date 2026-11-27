@@ -10683,3 +10683,4 @@ ul.products li.product .button:hover {
     .lvt-controls .aip-view { white-space: nowrap; }
 }
 .lvt-time { display: flex; flex-direction: column; gap: 5px; font-size: 0.72rem; color: #737373; }
+.lvt-flag--sitting { background: rgba(239, 68, 68, 0.14); color: #f87171; }
