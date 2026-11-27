@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.64
+Version: 9.65
 Text Domain: statsight
 */
 
@@ -10667,6 +10667,16 @@ ul.products li.product .button:hover {
 /* game strip */
 .lvt-games { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
 .lvt-games::-webkit-scrollbar, .lvt-chips::-webkit-scrollbar { display: none; }
+/* scrolling rows fade at the edge(s) with more to scroll to; page-live.php sets fade-l / fade-r from the scroll position */
+.lvt-chips.fade-r, .lvt-games.fade-r {
+    mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%); }
+.lvt-chips.fade-l, .lvt-games.fade-l {
+    mask-image: linear-gradient(to right, transparent 0, black 3rem);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, black 3rem); }
+.lvt-chips.fade-l.fade-r, .lvt-games.fade-l.fade-r {
+    mask-image: linear-gradient(to right, transparent 0, black 3rem, black calc(100% - 3rem), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, black 3rem, black calc(100% - 3rem), transparent 100%); }
 .lvt-game { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 190px; padding: 10px 16px; border-radius: 12px;
     background: #12151b; border: 1px solid #1f232b; color: #e8eaed; font: inherit; text-align: left; cursor: pointer; }
 .lvt-game--all { min-width: 0; justify-content: center; padding: 12px 16px; font-size: 14px; font-weight: 600; }
@@ -10755,12 +10765,7 @@ a.lvt-odds:hover { color: #e8eaed; border-color: #3a3f49; }
 @media (max-width: 640px) {
     .lvt { padding: 16px 16px 40px; gap: 18px; }
     .lvt-grid { grid-template-columns: 1fr; }
-    /* scrolling rows fade out at the right edge and hide their scrollbar, like the Props page tabs */
     .lvt-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
-    .lvt-chips, .lvt-games {
-        mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%);
-        -webkit-mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%);
-    }
     .lvt-chip { white-space: nowrap; }
     .lvt-shot { right: 40px; width: 84px; height: 78px; }
     .lvt-band { padding-right: 132px; }

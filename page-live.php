@@ -303,10 +303,24 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         if (!list.length) html += '<p class="lvt-empty">No players match.</p>';
 
         const focused = document.activeElement && document.activeElement.classList.contains('lvt-search');
+        const scrolled = [...body.querySelectorAll('.lvt-chips, .lvt-games')].map(el => el.scrollLeft);   // kept across redraws
         body.innerHTML = `<div class="lvt-filters">${tabs}</div>${html}`;
+        body.querySelectorAll('.lvt-chips, .lvt-games').forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; fades(el); });
         wire();
         if (focused) { const s = body.querySelector('.lvt-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
     }
+
+    // Scrolling rows fade at whichever edge has more to scroll to: the right at the start, both in the middle, the
+    // left at the end, none when everything fits.
+    function fades(el) {
+        const update = () => {
+            el.classList.toggle('fade-l', el.scrollLeft > 2);
+            el.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+        };
+        el.addEventListener('scroll', update, { passive: true });
+        update();
+    }
+    window.addEventListener('resize', () => body.querySelectorAll('.lvt-chips, .lvt-games').forEach(el => el.dispatchEvent(new Event('scroll'))));
 
     function wire() {
         body.querySelectorAll('[data-market]').forEach(b => b.addEventListener('click', () => { state.market = b.dataset.market; render(); }));
