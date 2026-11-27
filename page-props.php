@@ -7,6 +7,8 @@
  * a tab for each active sport.
  */
 
+wp_enqueue_style( 'statsight-mono', 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap', [], null );
+
 get_header();
 
 $result    = statsight_get_sports();
@@ -31,7 +33,9 @@ $first_key = ! empty( $sports ) ? $sports[0]['key'] : '';
 
     <?php else : ?>
 
-        <!-- League Tab Navigation -->
+        <!-- Sport tabs and the view switcher share one row; the switcher drives the active panel's own
+             (hidden) view buttons, so each panel keeps its view logic. -->
+        <div class="props-topbar">
         <div class="league-tabs" role="tablist" aria-label="Sports leagues">
             <?php foreach ( $sports as $sport ) :
                 $key   = $sport['key'];
@@ -49,6 +53,8 @@ $first_key = ! empty( $sports ) ? $sports[0]['key'] : '';
                     <?php echo esc_html( $title ); ?>
                 </button>
             <?php endforeach; ?>
+        </div>
+        <div class="props-modes" role="tablist" aria-label="View"></div>
         </div>
 
         <!-- League Tab Panels -->
@@ -776,6 +782,28 @@ function fmtGameWhen(eventId, iso) {
 
     // ── Events List ────────────────────────────────────────────────────────
 
+    /** "Tonight 7:10 PM", "Tomorrow 1:00 PM", "Sat 1:00 PM" (Eastern), for game chips and the game header. */
+    function chipWhen(iso) {
+        if (!iso) return 'TBD';
+        const d    = new Date(iso);
+        const et   = x => x.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+        const now  = new Date();
+        const tmrw = new Date(now.getTime() + 864e5);
+        const time = formatTime(iso);
+        if (et(d) === et(now)) return (d.getHours() >= 17 ? 'Tonight ' : 'Today ') + time;
+        if (et(d) === et(tmrw)) return 'Tomorrow ' + time;
+        return d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/New_York' }) + ' ' + time;
+    }
+
+    /** Team nickname for the narrow chips ("Knicks"); soccer clubs keep their name without FC / CF. */
+    const TWO_WORD_NICKNAMES = ['Trail Blazers', 'Red Sox', 'White Sox', 'Blue Jays', 'Maple Leafs', 'Golden Knights', 'Red Wings', 'Blue Jackets', 'Crimson Tide', 'Fighting Irish', 'Tar Heels', 'Blue Devils', 'Golden Bears', 'Sun Devils', 'Red Raiders', 'Nittany Lions', 'Golden Gophers', 'Yellow Jackets', 'Scarlet Knights', 'Horned Frogs', 'Mean Green', 'Green Wave', 'Golden Eagles', 'Red Storm', 'Demon Deacons', 'Fighting Illini', 'Rainbow Warriors', 'Black Knights', 'Wolf Pack'];
+    function shortTeam(name, sportKey) {
+        if (!name) return '';
+        if (sportKey.startsWith('soccer_') || sportKey.startsWith('mma') || sportKey.startsWith('golf_')) return name.replace(/\s+(FC|CF|SC)$/i, '');
+        const two = TWO_WORD_NICKNAMES.find(n => name.endsWith(' ' + n));
+        return two || name.split(' ').slice(-1)[0];
+    }
+
     function renderEvents(container, sportKey, data) {
         const totalGames = (data.days || []).reduce((n, d) => n + (d.events?.length ?? 0), 0);
         const tabBtn = document.querySelector(`.league-tab-btn[data-tab="${sportKey}"]`);
@@ -799,47 +827,28 @@ function fmtGameWhen(eventId, iso) {
             }
         }
 
-        const sections = data.days.map(function (day) {
-            const dateLabel  = day.date ? formatDate(day.date) : 'Upcoming';
-            const gameCount  = day.events.length;
-            const rows = day.events.map(function (event) {
-                const time = event.commence_time ? formatTime(event.commence_time) : 'TBD';
-                return `
-                <tr class="game-row" role="button" tabindex="0"
-                    data-event-id="${escHtml(event.id)}"
-                    data-sport="${escHtml(sportKey)}"
-                    data-home="${escHtml(event.home_team)}"
-                    data-away="${escHtml(event.away_team)}"
-                    data-time="${escHtml(time)}"
-                    data-commence="${escHtml(event.commence_time || '')}">
-                    <td class="col-player">${escHtml(event.home_team)}</td>
-                    <td class="col-player">${escHtml(event.away_team)}</td>
-                    <td class="col-time">${escHtml(time)}</td>
-                    <td class="col-cta"><span class="game-row__cta">View Props ›</span></td>
-                </tr>`;
-            }).join('');
-
+        // One chip per game: tip time (day name when not today), then away @ home. The chips keep the .game-row
+        // class and data attributes, so live badges, logos, rest days, search and deep links still find them.
+        const chips = data.days.flatMap(day => day.events || []).map(function (event) {
+            const time = event.commence_time ? formatTime(event.commence_time) : 'TBD';
             return `
-            <div class="events-date-header">
-                <p class="events-date-label"><strong>${escHtml(dateLabel)}</strong></p>
-                <span class="events-game-count">${gameCount} game${gameCount !== 1 ? 's' : ''}</span>
-            </div>
-            <div class="props-table-wrap">
-                <table class="props-table">
-                    <thead>
-                        <tr>
-                            <th>Home</th>
-                            <th>Away</th>
-                            <th>Time</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody>${rows}</tbody>
-                </table>
-            </div>`;
+            <button class="game-row game-chip" type="button"
+                data-event-id="${escHtml(event.id)}"
+                data-sport="${escHtml(sportKey)}"
+                data-home="${escHtml(event.home_team)}"
+                data-away="${escHtml(event.away_team)}"
+                data-time="${escHtml(time)}"
+                data-commence="${escHtml(event.commence_time || '')}">
+                <span class="game-chip__time col-time">${escHtml(chipWhen(event.commence_time))}</span>
+                <span class="game-chip__teams">
+                    <span class="game-chip__team col-player" data-team="away" data-name="${escHtml(event.away_team)}">${escHtml(shortTeam(event.away_team, sportKey))}</span>
+                    <span class="game-chip__at">@</span>
+                    <span class="game-chip__team col-player" data-team="home" data-name="${escHtml(event.home_team)}">${escHtml(shortTeam(event.home_team, sportKey))}</span>
+                </span>
+            </button>`;
         }).join('');
 
-        container.innerHTML = sections;
+        container.innerHTML = `<div class="game-strip">${chips}</div>`;
 
         // Attach click + keyboard handlers to each game row
         container.querySelectorAll('.game-row').forEach(function (row) {
@@ -943,8 +952,8 @@ function fmtGameWhen(eventId, iso) {
             }
         });
 
-        // Push ended rows to the bottom of each tbody.
-        container.querySelectorAll('.props-table tbody').forEach(function (tbody) {
+        // Push ended games to the end of the strip / the bottom of each tbody.
+        container.querySelectorAll('.game-strip, .props-table tbody').forEach(function (tbody) {
             const ended = [...tbody.querySelectorAll('.game-row--ended')];
             ended.forEach(row => tbody.appendChild(row));
         });
@@ -994,7 +1003,7 @@ function fmtGameWhen(eventId, iso) {
         container.querySelectorAll('.game-row').forEach(function (row) {
             row.querySelectorAll('.col-player').forEach(function (cell) {
                 if (cell.querySelector('.team-logo')) return; // already applied
-                const name = cell.textContent.trim();
+                const name = cell.dataset.name || cell.textContent.trim();
                 const url  = findLogoUrl(name);
                 if (!url) return;
                 const img = document.createElement('img');
@@ -1059,9 +1068,11 @@ function fmtGameWhen(eventId, iso) {
             chip.className   = 'live-stat';
             chip.textContent = `${value} ${label}`;
             chip.title       = 'Current game stat';
-            // Insert before the hit-rate chip so order is: name → live stat → hit rate
+            // Order: name → live stat → hit rate (on the sub-line in the By Game table)
+            const sub     = playerCell.querySelector('.pp-sub');
             const hitChip = playerCell.querySelector('.hit-rate-chip');
-            hitChip ? playerCell.insertBefore(chip, hitChip) : playerCell.appendChild(chip);
+            if (sub) sub.insertBefore(chip, sub.firstChild);
+            else hitChip ? playerCell.insertBefore(chip, hitChip) : playerCell.appendChild(chip);
         });
     }
 
@@ -1102,8 +1113,8 @@ function fmtGameWhen(eventId, iso) {
             const awayTag = makeTag(aRest);
             if (!homeTag && !awayTag) return;
             const cells = row.querySelectorAll('.col-player');
-            injectTag(cells[0], homeTag);
-            injectTag(cells[1], awayTag);
+            injectTag(row.querySelector('[data-team="home"]') ?? cells[0], homeTag);
+            injectTag(row.querySelector('[data-team="away"]') ?? cells[1], awayTag);
         };
 
         const games = [];
@@ -1175,6 +1186,7 @@ function fmtGameWhen(eventId, iso) {
                         applyTeamLogos(container,  liveJson.data.logos ?? {});
                     }
                     applyRestDays(container, sportKey);
+                    autoOpenGame(panel);
                     // Background arb count — updates badge on load and every 60s.
                     if (statsightAjax.plan === 'sharp') {
                         prefetchArbCount(panel, sportKey);
@@ -1188,6 +1200,14 @@ function fmtGameWhen(eventId, iso) {
             .catch(function () {
                 container.dataset.loaded = 'true';
             });
+    }
+
+    /** Open a game when a sport's strip first shows: the first live one, else the first that hasn't ended. */
+    function autoOpenGame(panel) {
+        if (!panel || panel.querySelector('.game-detail')) return;
+        const chips = [...panel.querySelectorAll('.game-chip')];
+        const pick  = chips.find(c => c.classList.contains('game-row--live')) || chips.find(c => !c.classList.contains('game-row--ended'));
+        pick?.click();
     }
 
     function prefetchArbCount(panel, sportKey) {
@@ -1249,10 +1269,6 @@ function fmtGameWhen(eventId, iso) {
         const panel     = document.getElementById('panel-' + sportKey);
         const eventsEl  = panel.querySelector('.panel-events');
 
-        // Build the detail shell (replaces events list within the same panel)
-        const sportTitle = document.querySelector(`.league-tab-btn[data-tab="${sportKey}"]`)?.textContent.trim() || sportKey;
-        const matchupStr = `${escHtml(home)} vs ${escHtml(away)}`;
-
         // Look up live score for this game — match on date too to avoid
         // confusing yesterday's final with today's rematch.
         const commenceEt = row => row.dataset?.commence
@@ -1295,6 +1311,14 @@ function fmtGameWhen(eventId, iso) {
             }
         }
 
+        // One game open at a time: close the current one (and its odds poller) and mark this chip.
+        panel.querySelectorAll('.game-detail').forEach(function (old) {
+            const oldId = old.dataset.eventId;
+            if (liveOddsPollers[oldId]) { clearTimeout(liveOddsPollers[oldId]); delete liveOddsPollers[oldId]; }
+            old.remove();
+        });
+        panel.querySelectorAll('.game-chip').forEach(c => c.classList.toggle('is-selected', c.dataset.eventId === eventId));
+
         const detail = document.createElement('div');
         detail.className = 'game-detail';
         detail.dataset.home      = home;
@@ -1305,48 +1329,44 @@ function fmtGameWhen(eventId, iso) {
         const gameRowEl = document.querySelector(`.game-row[data-event-id="${CSS.escape(eventId)}"]`);
         if (gameRowEl?.dataset.restHome) detail.dataset.restHome = gameRowEl.dataset.restHome;
         if (gameRowEl?.dataset.restAway) detail.dataset.restAway = gameRowEl.dataset.restAway;
+        const when = gameRow?.dataset.commence ? chipWhen(gameRow.dataset.commence) : (time || '');
         detail.innerHTML = `
-            <nav class="game-detail__breadcrumb" aria-label="Breadcrumb">
-                <button class="game-detail__bc-btn" aria-label="Back to game list">
-                    ${escHtml(sportTitle)}
-                </button>
-                <span class="game-detail__bc-sep" aria-hidden="true">›</span>
-                <span class="game-detail__bc-current">${matchupStr}</span>
-                ${!scoreHtml && time ? `<span class="game-detail__time">${escHtml(time)}</span>` : ''}
-            </nav>
+            <div class="game-head">
+                <div class="game-head__text">
+                    <h2 class="game-head__title">${escHtml(away)} <span class="game-head__at">@</span> ${escHtml(home)}</h2>
+                    <p class="game-head__sub"><span>${escHtml(when)}</span><span class="game-head__count"></span></p>
+                </div>
+                <div class="game-head__ai"></div>
+            </div>
             ${scoreHtml}
             ${blowoutHtml}
             <div class="game-detail__cat-tabs" hidden>
             </div>
             <div class="game-detail__controls" hidden>
-                <input class="game-detail__search" type="search" placeholder="Search player&hellip;" aria-label="Search players">
-                <label class="game-detail__sort-label" for="props-sort-${escHtml(eventId)}">Sort by</label>
-                <select class="game-detail__sort" id="props-sort-${escHtml(eventId)}">
-                    <option value="default">Default</option>
-                    <option value="best_odds">Best odds</option>
-                    <option value="ev">Highest EV%</option>
-                    <option value="edge">Biggest edge</option>
-                    <option value="hit_rate">Hit rate</option>
-                </select>
+                <div class="pm-chips" role="tablist" aria-label="Market"></div>
+                <div class="pm-tools">
+                    <div class="pm-side" role="tablist" aria-label="Side">
+                        <button class="pm-side__btn is-on" data-side="over" role="tab" aria-selected="true">Over</button>
+                        <button class="pm-side__btn" data-side="under" role="tab" aria-selected="false">Under</button>
+                    </div>
+                    <input class="game-detail__search" type="search" placeholder="Search player" aria-label="Search players">
+                    <label class="pm-sort">Sort
+                        <select class="game-detail__sort" id="props-sort-${escHtml(eventId)}" aria-label="Sort players">
+                            <option value="ev">Best EV</option>
+                            <option value="best_odds">Best odds</option>
+                            <option value="edge">Biggest edge</option>
+                            <option value="hit_rate">Hit rate</option>
+                            <option value="default">Default order</option>
+                        </select>
+                    </label>
+                </div>
             </div>
             <div class="game-detail__body">
                 <div class="empty-state empty-state--loading"><p class="empty-state__title">Loading&hellip;</p></div>
-            </div>`;
+            </div>
+            <p class="pt-foot" hidden><span>Best price per row highlighted · EV vs. no-vig market consensus · Odds update every 30s</span><span class="pt-foot__books"></span></p>`;
 
-        const toolbar = panel.querySelector('.panel-toolbar');
-        eventsEl.style.display = 'none';
-        if (toolbar) toolbar.hidden = true;
-        panel.appendChild(detail);
-
-        detail.querySelector('.game-detail__bc-btn').addEventListener('click', function () {
-            if (liveOddsPollers[eventId]) {
-                clearTimeout(liveOddsPollers[eventId]);
-                delete liveOddsPollers[eventId];
-            }
-            detail.remove();
-            eventsEl.style.display = '';
-            if (toolbar) toolbar.hidden = false;
-        });
+        eventsEl.after(detail);
 
         loadProps(sportKey, eventId, detail, home, away, gameDate);
     }
@@ -1438,6 +1458,7 @@ function fmtGameWhen(eventId, iso) {
                 if (boxscore) applyLiveStats(detail, boxscore, sportKey);
                 wirePropsSort(detail);
                 wireGameDetailSearch(detail);
+                wireMarketControls(detail, propsJson.data);
                 prefetchHitRates(detail, sportKey, eventId, home, away);
                 if (statsightAjax.plan !== 'free') loadAlertsForEvent(eventId);
                 loadConsensusForEvent(eventId);
@@ -1667,6 +1688,7 @@ function fmtGameWhen(eventId, iso) {
         const effectiveBookKeys = bookKeys.length > 0 ? bookKeys : allBookKeys;
         const catTabsEl  = detail.querySelector('.game-detail__cat-tabs');
         const bodyEl     = detail.querySelector('.game-detail__body');
+        detail.bookNames = books;                                   // the Best column's book names
         // Keep props current so lazy tabs render with the latest data.
         detail.addEventListener('statsight:props-updated', function (e) {
             props = e.detail.props;
@@ -1840,7 +1862,34 @@ function fmtGameWhen(eventId, iso) {
         player_blocks_steals:            ['player_blocks',  'player_steals'],
     };
 
+    /** Headshot URL for an Odds API player name from the roster payload (accents, punctuation, suffixes ignored). */
+    function headshotFor(player, rosters) {
+        if (!rosters) return null;
+        const norm = x => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+            .replace(/[.']/g, '').replace(/\b(jr|sr|ii|iii|iv)\b/g, '').replace(/\s+/g, ' ').trim();
+        const want = norm(player);
+        for (const side of ['home', 'away']) {
+            const shots = rosters[side]?.headshots || {};
+            if (shots[player]) return shots[player];
+            const hit = Object.keys(shots).find(n => norm(n) === want);
+            if (hit) return shots[hit];
+        }
+        return null;
+    }
+
+    /** The Player cell: 30px headshot (initials until it loads), name, and the "L10 6/10 · avg 27.4" line. */
+    let PROPS_ROSTERS = null;
+    function playerCellHtml(player) {
+        const shot     = headshotFor(player, PROPS_ROSTERS);
+        const initials = player.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2);
+        return `<td class="col-player"><span class="pp">
+            <span class="pp-shot">${shot ? `<img src="${escHtml(shot)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${escHtml(initials)}</span></span>
+            <span class="pp-text"><span class="pp-name">${escHtml(player)}</span><span class="pp-sub"><span class="pp-l10" aria-hidden="true"></span></span></span>
+        </span></td>`;
+    }
+
     function renderCatPanel(cat, props, market_labels, effectiveBookKeys, books, default_lines, rosters, eventId) {
+        PROPS_ROSTERS = rosters;
         const sections = cat.markets
             .filter(m => props[m] && Object.keys(props[m]).length > 0)
             .map(function (marketKey) {
@@ -1864,8 +1913,9 @@ function fmtGameWhen(eventId, iso) {
                 );
 
                 const headerCells = activeBks.map(bk =>
-                    `<th class="odds-col">${escHtml(books[bk])}</th>`
+                    `<th class="odds-col" title="${escHtml(books[bk])}">${escHtml(books[bk])}</th>`
                 ).join('');
+                const colCount = 4 + activeBks.length + 1;
 
                 // Group players by team side when roster data is available.
                 const playerEntries = Object.entries(players);
@@ -1930,10 +1980,11 @@ function fmtGameWhen(eventId, iso) {
                         }).join('');
                         const wkey1 = `${escHtml(player)}|${escHtml(marketKey)}|${escHtml(eventId)}`;
                         const ynLine = default_lines[marketKey]?.[player] ?? 'yn';
-                        // In a market where other players have numeric lines the header has Line and EV%
-                        // columns; pad this row so its odds sit under the right book.
-                        const padCells = isYesNo ? '' : '<td class="col-line-stepper"></td><td class="col-ev">—</td>';
-                        return `<tr data-player="${escHtml(player)}" data-market="${escHtml(marketKey)}" data-event-id="${escHtml(eventId)}" data-yn="1"><td class="col-player">${escHtml(player)}<span class="hit-rate-chip hit-rate-chip--skeleton" aria-hidden="true"></span></td>${padCells}${cells}<td class="col-track"><button class="track-bet-btn" data-wkey="${wkey1}" aria-label="Add to watchlist"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button><button class="alert-btn" data-player="${escHtml(player)}" data-market="${escHtml(marketKey)}" data-event-id="${escHtml(eventId)}" data-line="${escHtml(ynLine)}" aria-label="Set odds alert for ${escHtml(player)}"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button></td></tr>`;
+                        // Yes/no rows have no line to step: the Line column says "Yes", Best and EV are filled by
+                        // refreshYesNoRow from the odds kept on the row.
+                        const padCells = '<td class="col-line-stepper"><span class="pp-yes">Yes</span></td><td class="col-best">—</td><td class="col-ev">—</td>';
+                        const ynOdds   = JSON.stringify(bkData).replace(/"/g, '&quot;');
+                        return `<tr data-player="${escHtml(player)}" data-market="${escHtml(marketKey)}" data-market-label="${escHtml(label)}" data-event-id="${escHtml(eventId)}" data-yn="1" data-yn-odds="${ynOdds}">${playerCellHtml(player)}${padCells}${cells}<td class="col-track"><button class="track-bet-btn" data-wkey="${wkey1}" aria-label="Add to watchlist"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button><button class="alert-btn" data-player="${escHtml(player)}" data-market="${escHtml(marketKey)}" data-event-id="${escHtml(eventId)}" data-line="${escHtml(ynLine)}" aria-label="Set odds alert for ${escHtml(player)}"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button></td></tr>`;
                     }
 
                     if (allLineKeys.length === 0) return '';
@@ -1974,8 +2025,9 @@ function fmtGameWhen(eventId, iso) {
                            </td>`;
 
                     return `<tr data-player="${escHtml(player)}" data-market="${escHtml(marketKey)}" data-market-label="${escHtml(label)}" data-event-id="${escHtml(eventId)}">
-                        <td class="col-player">${escHtml(player)}<span class="hit-rate-chip hit-rate-chip--skeleton" aria-hidden="true"></span></td>
+                        ${playerCellHtml(player)}
                         ${lineCell}
+                        <td class="col-best">—</td>
                         <td class="col-ev" title="Expected Value vs no-vig line">—</td>
                         ${activeBks.map(bk => `<td class="odds-cell" data-bk="${escHtml(bk)}">—</td>`).join('')}
                         <td class="col-track">
@@ -1986,46 +2038,37 @@ function fmtGameWhen(eventId, iso) {
                     </tr>`;
                 }).join('');
 
+                // One table per market (one scroll box, columns line up), with a header row per team.
                 const buildTable = (rows) => `
-                    <div class="props-table-wrap">
-                        <table class="props-table props-table--stepper">
-                            <thead>
-                                <tr>
-                                    <th>Player</th>
-                                    ${isYesNo ? '' : '<th>Line</th><th class="col-ev-header" title="Expected Value vs no-vig line">EV%</th>'}
-                                    ${headerCells}
-                                    <th class="col-track-header"></th>
-                                </tr>
-                            </thead>
-                            <tbody>${rows}</tbody>
-                        </table>
+                    <div class="pt-frame">
+                        <div class="props-table-wrap pt-scroll">
+                            <table class="props-table props-table--stepper">
+                                <thead>
+                                    <tr>
+                                        <th class="col-player-h">Player</th>
+                                        <th class="col-line-h">Line</th>
+                                        <th class="col-best-header">Best over</th>
+                                        <th class="col-ev-header" title="Expected Value vs no-vig line">EV</th>
+                                        ${headerCells}
+                                        <th class="col-track-header"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>${rows}</tbody>
+                            </table>
+                        </div>
                     </div>`;
+                const teamRow = (side, name) => `<tr class="team-row"><td colspan="${colCount}">
+                    <div class="team-section__header${side ? ' team-section__header--clickable' : ''}"${side ? ` data-side="${escHtml(side)}" role="button" tabindex="0" title="View ${escHtml(name)} roster"` : ''}>
+                        <span class="team-section__name">${escHtml(name)}</span></div></td></tr>`;
 
                 const hasGroups = rosters && (grouped.home.length > 0 || grouped.away.length > 0);
-
-                let tablesHtml;
-                if (hasGroups) {
-                    tablesHtml = ['home', 'away'].map(function (side) {
-                        if (grouped[side].length === 0) return '';
-                        const teamName = rosters[side].name;
-                        return `
-                            <div class="team-section">
-                                <div class="team-section__header team-section__header--clickable" data-side="${escHtml(side)}" role="button" tabindex="0" title="View ${escHtml(teamName)} roster">
-                                    <span class="team-section__name">${escHtml(teamName)}</span>
-                                </div>
-                                ${buildTable(buildRows(grouped[side]))}
-                            </div>`;
-                    }).join('');
-                    // Append any unmatched players in a plain table below
-                    if (grouped.unknown.length > 0) {
-                        tablesHtml += buildTable(buildRows(grouped.unknown));
-                    }
-                } else {
-                    tablesHtml = buildTable(buildRows(playerEntries));
-                }
+                const tablesHtml = hasGroups
+                    ? buildTable(['away', 'home'].map(side => grouped[side].length ? teamRow(side, rosters[side].name) + buildRows(grouped[side]) : '').join('')
+                        + (grouped.unknown.length ? teamRow(null, 'Other players') + buildRows(grouped.unknown) : ''))
+                    : buildTable(buildRows(playerEntries));
 
                 return `
-                    <div class="market-section">
+                    <div class="market-section" data-market="${escHtml(marketKey)}" data-label="${escHtml(label)}">
                         <h3 class="market-section__title">${escHtml(label)}</h3>
                         ${tablesHtml}
                     </div>`;
@@ -2095,13 +2138,15 @@ function fmtGameWhen(eventId, iso) {
      * book key, and the combo-breakdown button is kept.
      */
     function refreshYesNoRow(row, bkData) {
-        let bestScore = -Infinity;
+        row.dataset.ynOdds = JSON.stringify(bkData);
+        const side = PROPS_SIDE;                                    // yes/no props have no under: "Under" shows dashes
+        let bestScore = -Infinity, bestBk = null;
         row.querySelectorAll('td.odds-cell[data-bk]').forEach(cell => {
-            const v = bkData[cell.dataset.bk]?.over ?? null;
-            if (v !== null) bestScore = Math.max(bestScore, oddsScore(v));
+            const v = bkData[cell.dataset.bk]?.[side] ?? null;
+            if (v !== null && oddsScore(v) > bestScore) { bestScore = oddsScore(v); bestBk = cell.dataset.bk; }
         });
         row.querySelectorAll('td.odds-cell[data-bk]').forEach(cell => {
-            const v    = bkData[cell.dataset.bk]?.over ?? null;
+            const v    = bkData[cell.dataset.bk]?.[side] ?? null;
             const best = v !== null && oddsScore(v) === bestScore;
             const btn  = cell.querySelector('.combo-breakdown-btn');
             cell.className = 'odds-cell' + (best ? ' odds-best' : '') + (v === null ? ' odds-na' : '');
@@ -2111,9 +2156,22 @@ function fmtGameWhen(eventId, iso) {
                 cell.appendChild(btn);
             }
         });
+        fillBestCell(row, bestBk, bestBk ? bkData[bestBk][side] : null);
+    }
+
+    /** The Best column: best price for the side shown and its book. */
+    function fillBestCell(row, bk, odds) {
+        const cell = row.querySelector('.col-best');
+        if (!cell) return;
+        const names = row.closest('.game-detail')?.bookNames || {};
+        cell.innerHTML = odds != null
+            ? `<span class="pb-price">${fmtOdds(odds)}</span><span class="pb-book">${escHtml(names[bk] || BOOK_LABELS[bk] || bk)}</span>`
+            : '<span class="pb-none">—</span>';
     }
 
     function refreshPlayerRow(row) {
+        if (row.dataset.yn) { refreshYesNoRow(row, JSON.parse(row.dataset.ynOdds || '{}')); return; }
+        const side       = PROPS_SIDE;
         const stepper    = row.querySelector('.line-stepper');
         const freeTd     = stepper ? null : row.querySelector('td.col-line-stepper[data-lines]');
         const dataSource = stepper ?? freeTd;
@@ -2134,22 +2192,26 @@ function fmtGameWhen(eventId, iso) {
 
         const bkData = lineMap[lineKey] ?? {};
 
-        // Find best over for this line
+        // Find the best price for the side shown at this line
         let bestScore    = -Infinity;
         let bestOverOdds = null;
+        let bestBk       = null;
         bkList.forEach(bk => {
-            const v = bkData[bk]?.over ?? null;
+            const v = bkData[bk]?.[side] ?? null;
             if (v !== null) {
                 const s = oddsScore(v);
-                if (s > bestScore) { bestScore = s; bestOverOdds = v; }
+                if (s > bestScore) { bestScore = s; bestOverOdds = v; bestBk = bk; }
             }
         });
+        fillBestCell(row, bestBk, bestOverOdds);
 
         // Compute and render EV% for the selected line (cleared when it can't be worked out, so a stepped
         // line never shows the previous line's figure)
         const evCell = row.querySelector('.col-ev');
         if (evCell) {
-            const value = bestOverOdds !== null ? calcEV(bkData, bkList) : null;
+            // calcEV prices the over; for the under, swap the sides first
+            const sided = side === 'over' ? bkData : Object.fromEntries(Object.entries(bkData).map(([bk, o]) => [bk, { over: o?.under ?? null, under: o?.over ?? null }]));
+            const value = bestOverOdds !== null ? calcEV(sided, bkList) : null;
             if (value && !value.stale) {
                 const ev  = value.ev;
                 const pos = ev >= 0;
@@ -2172,12 +2234,12 @@ function fmtGameWhen(eventId, iso) {
         bkList.forEach(function (bk) {
             const cell = row.querySelector(`td[data-bk="${bk}"]`);
             if (!cell) return;
-            const v    = bkData[bk]?.over ?? null;
+            const v    = bkData[bk]?.[side] ?? null;
             const best = v !== null && oddsScore(v) === bestScore;
 
-            // Trend arrow from history
+            // Trend arrow from history (the history tracks over prices)
             let trendHtml = '';
-            if (history && marketKey && player) {
+            if (history && marketKey && player && side === 'over') {
                 const snapshots         = history[marketKey]?.[player]?.[lineKey]?.[bk] ?? null;
                 const { direction, delta } = calcTrend(snapshots);
                 const tooltip           = buildHistoryTooltip(snapshots);
@@ -2248,6 +2310,79 @@ function fmtGameWhen(eventId, iso) {
         stampConsensusRow(stepperRow, stepperRow.dataset.eventId);
     }
 
+    // ── Market chips, Over / Under, header counts ───────────────────────────
+
+    /** Which side the odds table shows ('over' | 'under'); the Over/Under switch sets it. */
+    let PROPS_SIDE = 'over';
+
+    /**
+     * One market table at a time: chips for the active category's markets (the first, or the one picked before),
+     * the Over/Under switch, the header's prop count and the footer's book count. Runs once per game.
+     */
+    function wireMarketControls(detail, data) {
+        const chipsEl = detail.querySelector('.pm-chips');
+        const books   = Object.keys(data.books || {});
+        const count   = Object.entries(data.default_lines || {}).filter(([mk]) => !mk.endsWith('_alternate'))
+            .reduce((n, [, players]) => n + Object.keys(players).length, 0);
+        const countEl = detail.querySelector('.game-head__count');
+        if (countEl && count) countEl.innerHTML = ` · <strong>${count} props</strong> across ${books.length} book${books.length === 1 ? '' : 's'}`;
+        const foot = detail.querySelector('.pt-foot');
+        if (foot) foot.hidden = false;
+
+        function showMarket(mk) {
+            const sections = [...detail.querySelectorAll('.cat-panel.is-active .market-section[data-market]')];
+            if (!sections.length) { chipsEl.innerHTML = ''; return; }
+            const pick = sections.some(sec => sec.dataset.market === mk) ? mk : sections[0].dataset.market;
+            detail.dataset.market = pick;
+            sections.forEach(sec => { sec.hidden = sec.dataset.market !== pick; });
+            const shown = sections.find(sec => sec.dataset.market === pick)?.querySelectorAll('th.odds-col').length || 0;
+            if (foot) foot.querySelector('.pt-foot__books').textContent = shown > 1 ? `Scroll the table for all ${shown} books →` : '';
+            chipsEl.innerHTML = sections.map(sec => `<button class="pm-chip${sec.dataset.market === pick ? ' is-on' : ''}" data-market="${escHtml(sec.dataset.market)}" role="tab" aria-selected="${sec.dataset.market === pick}">${escHtml(sec.dataset.label || sec.dataset.market)}</button>`).join('');
+            detail.querySelectorAll('.pt-scroll').forEach(fadesFor);
+        }
+        chipsEl.addEventListener('click', function (e) {
+            const b = e.target.closest('.pm-chip');
+            if (b) showMarket(b.dataset.market);
+        });
+        detail.addEventListener('catTabChange', () => showMarket(null));
+        showMarket(detail.dataset.market || null);
+
+        detail.querySelectorAll('.pm-side__btn').forEach(function (btn) {
+            btn.classList.toggle('is-on', btn.dataset.side === PROPS_SIDE);
+            btn.addEventListener('click', function () {
+                PROPS_SIDE = btn.dataset.side;
+                detail.querySelectorAll('.pm-side__btn').forEach(b => { b.classList.toggle('is-on', b === btn); b.setAttribute('aria-selected', b === btn); });
+                detail.querySelectorAll('.col-best-header').forEach(th => { th.textContent = `Best ${PROPS_SIDE}`; });
+                detail.querySelectorAll('tr[data-player]').forEach(row => {
+                    if (row.dataset.yn) refreshYesNoRow(row, JSON.parse(row.dataset.ynOdds || '{}'));
+                    else refreshPlayerRow(row);
+                });
+                const sort = detail.querySelector('.game-detail__sort');
+                if (sort && sort.value !== 'default') sort.dispatchEvent(new Event('change'));
+            });
+        });
+        detail.querySelectorAll('.col-best-header').forEach(th => { th.textContent = `Best ${PROPS_SIDE}`; });
+
+        // "Best EV" is the default order
+        const sort = detail.querySelector('.game-detail__sort');
+        if (sort && sort.value !== 'default') sort.dispatchEvent(new Event('change'));
+    }
+
+    /** Scroll-aware edge fade on a table's scroll box: only where there's more to scroll to. */
+    function fadesFor(box) {
+        const frame = box.closest('.pt-frame');
+        if (!frame) return;
+        const update = () => {
+            frame.classList.toggle('fade-r', box.scrollLeft + box.clientWidth < box.scrollWidth - 2);
+        };
+        if (!box.dataset.fades) {
+            box.dataset.fades = '1';
+            box.addEventListener('scroll', update, { passive: true });
+            window.addEventListener('resize', update);
+        }
+        update();
+    }
+
     // ── Props Sort ─────────────────────────────────────────────────────────
 
     function wirePropsSort(detail) {
@@ -2256,10 +2391,15 @@ function fmtGameWhen(eventId, iso) {
 
         function applySort(mode) {
             detail.querySelectorAll('.cat-panel.is-active tbody').forEach(function (tbody) {
-                const rows = [...tbody.querySelectorAll('tr[data-player]')];
-                if (rows.length === 0) return;
+                // Rows are sorted within each team (team header rows stay in place).
+                const groups = [{ head: null, rows: [] }];
+                [...tbody.children].forEach(tr => {
+                    if (tr.classList.contains('team-row')) groups.push({ head: tr, rows: [] });
+                    else if (tr.matches('tr[data-player]')) groups[groups.length - 1].rows.push(tr);
+                });
+                if (!groups.some(g => g.rows.length)) return;
 
-                rows.sort(function (a, b) {
+                const compare = function (a, b) {
                     if (mode === 'default') {
                         return parseInt(a.dataset.sortIdx || 0) - parseInt(b.dataset.sortIdx || 0);
                     }
@@ -2293,7 +2433,8 @@ function fmtGameWhen(eventId, iso) {
                     const evVal = (row) => {
                         const cell = row.querySelector('.col-ev');
                         if (!cell) return -Infinity;
-                        return parseFloat(cell.textContent) || -Infinity;
+                        const v = parseFloat(cell.textContent);
+                        return isNaN(v) ? -Infinity : v;
                     };
 
                     const hitRateVal = (row) => parseFloat(row.dataset.hitRate ?? -Infinity);
@@ -2301,9 +2442,13 @@ function fmtGameWhen(eventId, iso) {
                     const va = mode === 'best_odds' ? bestOddsVal(a) : mode === 'ev' ? evVal(a) : mode === 'hit_rate' ? hitRateVal(a) : edgeVal(a);
                     const vb = mode === 'best_odds' ? bestOddsVal(b) : mode === 'ev' ? evVal(b) : mode === 'hit_rate' ? hitRateVal(b) : edgeVal(b);
                     return vb - va;
-                });
+                };
 
-                rows.forEach(row => tbody.appendChild(row));
+                groups.forEach(g => {
+                    g.rows.sort(compare);
+                    if (g.head) tbody.appendChild(g.head);
+                    g.rows.forEach(row => tbody.appendChild(row));
+                });
             });
         }
 
@@ -3115,6 +3260,7 @@ function fmtGameWhen(eventId, iso) {
         panel.querySelectorAll('.panel-view-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 const view = btn.dataset.view;
+                panel.dataset.view = view;
                 panel.querySelectorAll('.panel-view-btn').forEach(b => {
                     b.classList.toggle('is-active', b === btn);
                     b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
@@ -3313,7 +3459,28 @@ function fmtGameWhen(eventId, iso) {
         if (panel) panel.classList.add('is-active');
 
         loadEvents(target);
+        renderModes();
         try { localStorage.setItem('statsight_active_sport', target); } catch (e) {}
+    }
+
+    // Top-bar view switcher: a copy of the active panel's view buttons (labels, arb count badge, active state);
+    // clicking one clicks the panel's own button.
+    const modesEl = document.querySelector('.props-modes');
+    function renderModes() {
+        const panel = document.querySelector('.league-panel.is-active');
+        if (!modesEl || !panel) return;
+        modesEl.innerHTML = [...panel.querySelectorAll('.panel-view-btn')].map(b =>
+            `<button class="props-mode${b.classList.contains('is-active') ? ' is-on' : ''}" data-view="${escHtml(b.dataset.view)}" role="tab" aria-selected="${b.classList.contains('is-active')}">${b.innerHTML}</button>`).join('');
+    }
+    modesEl?.addEventListener('click', function (e) {
+        const b = e.target.closest('.props-mode');
+        const panel = document.querySelector('.league-panel.is-active');
+        if (!b || !panel) return;
+        panel.querySelector(`.panel-view-btn[data-view="${CSS.escape(b.dataset.view)}"]`)?.click();
+    });
+    if (modesEl && 'MutationObserver' in window) {
+        const mo = new MutationObserver(() => renderModes());
+        document.querySelectorAll('.panel-view-toggle').forEach(t => mo.observe(t, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] }));
     }
 
     tabs.forEach(function (btn) {
@@ -4417,6 +4584,7 @@ function fmtGameWhen(eventId, iso) {
 
         const vals = gamelog.map(gameValue).filter(v => v !== null);
         if (!vals.length) return;
+        if (playerCell.querySelector('.pp-l10')) { stampHitRateChipFromValues(playerCell, vals, propLine); return; }
 
         const hits  = vals.filter(v => v > propLine).length;
         const total = vals.length;
@@ -4468,7 +4636,7 @@ function fmtGameWhen(eventId, iso) {
             <button class="ai-analysis-card__toggle" aria-expanded="false">
                 <span class="ai-analysis-card__icon">✦</span>
                 <span class="ai-analysis-card__label">AI Prop Analysis</span>
-                <span class="ai-analysis-card__badge">Pro</span>
+                <span class="ai-analysis-card__badge">PRO</span>
                 <span class="ai-analysis-card__chevron">›</span>
             </button>
             <div class="ai-analysis-card__body" hidden>
@@ -4544,12 +4712,17 @@ function fmtGameWhen(eventId, iso) {
             };
         }
 
-        // Insert above the category tabs.
+        // Insert above the category tabs; the toggle sits in the game header.
         const aiCatTabs = detail.querySelector('.game-detail__cat-tabs');
         if (aiCatTabs) {
             aiCatTabs.parentNode.insertBefore(card, aiCatTabs);
         } else {
             detail.querySelector('.game-detail__body')?.appendChild(card);
+        }
+        const aiSlot = detail.querySelector('.game-head__ai');
+        if (aiSlot) {
+            toggle.querySelector('.ai-analysis-card__label').textContent = 'AI analysis for this game';
+            aiSlot.appendChild(toggle);
         }
 
         toggle.addEventListener('click', function () {
@@ -4796,46 +4969,27 @@ function fmtGameWhen(eventId, iso) {
 
         const showResults = user_vote || isLocked;
 
+        // One line: POLL · question · Under / Over buttons (with the best price), or the results once voted / closed.
+        const oddsTag = o => o !== null && o !== undefined ? ` <span class="poll-card__price">${fmtOdds(o)}</span>` : '';
         card.innerHTML = `
-            <div class="poll-card__header">
-                <span class="poll-card__label">Community Poll</span>
-                ${resultBadge}
-            </div>
-            <p class="poll-card__question">
-                Will <strong>${escHtml(player)}</strong> go Over or Under
-                <strong>${escHtml(line)} ${escHtml(market_label)}</strong>?
-            </p>
-            <div class="poll-card__odds">
-                ${best_under_odds !== null ? `<span>Under <strong>${fmtOdds(best_under_odds)}</strong> <span class="poll-card__book">${escHtml(best_under_book)}</span></span>` : ''}
-                ${best_over_odds  !== null ? `<span>Over <strong>${fmtOdds(best_over_odds)}</strong> <span class="poll-card__book">${escHtml(best_over_book)}</span></span>`  : ''}
-            </div>
-            <div class="poll-card__actions${showResults ? ' poll-card__actions--voted' : ''}">
-                <button class="poll-card__btn poll-card__btn--under${user_vote === 'under' ? ' is-chosen' : ''}${result === 'under' ? ' is-winner' : result && result !== 'under' ? ' is-loser' : ''}"
-                    data-vote="under" ${isLocked ? 'disabled' : ''}>
-                    Under ${escHtml(line)}
-                </button>
-                <button class="poll-card__btn poll-card__btn--over${user_vote === 'over' ? ' is-chosen' : ''}${result === 'over' ? ' is-winner' : result && result !== 'over' ? ' is-loser' : ''}"
-                    data-vote="over" ${isLocked ? 'disabled' : ''}>
-                    Over ${escHtml(line)}
-                </button>
-            </div>
+            <span class="poll-card__label">Poll</span>
+            <p class="poll-card__question">Will <strong>${escHtml(player)}</strong> go over <strong>${escHtml(line)} ${escHtml(market_label)}</strong>?</p>
             ${showResults ? `
-            <div class="poll-card__bar-wrap">
+            <div class="poll-card__results">
+                <span class="poll-card__pct poll-card__pct--under">U ${underPct}%</span>
                 <div class="poll-card__bar">
                     <div class="poll-card__bar-fill poll-card__bar-fill--under" style="width:${underPct}%"></div>
                     <div class="poll-card__bar-fill poll-card__bar-fill--over" style="width:${overPct}%"></div>
                 </div>
-                <div class="poll-card__bar-labels">
-                    <span class="poll-card__bar-label poll-card__bar-label--under">
-                        <strong>${underPct}%</strong> Under
-                    </span>
-                    <span class="poll-card__bar-label poll-card__bar-label--over">
-                        Over <strong>${overPct}%</strong>
-                    </span>
-                </div>
-            </div>
-            <p class="poll-card__count">${total.toLocaleString()} vote${total === 1 ? '' : 's'}</p>
-            ` : `<p class="poll-card__hint">${statsightAjax.userId ? 'Cast your vote to see results.' : 'Log in to vote.'}</p>`}`;
+                <span class="poll-card__pct poll-card__pct--over">${overPct}% O</span>
+                <span class="poll-card__count">${total.toLocaleString()} vote${total === 1 ? '' : 's'}</span>
+                ${resultBadge}
+            </div>` : `
+            <div class="poll-card__actions">
+                <button class="poll-card__btn poll-card__btn--under" data-vote="under" title="${escHtml(best_under_book || '')}">Under${oddsTag(best_under_odds)}</button>
+                <button class="poll-card__btn poll-card__btn--over" data-vote="over" title="${escHtml(best_over_book || '')}">Over${oddsTag(best_over_odds)}</button>
+                ${statsightAjax.userId ? '' : '<span class="poll-card__hint">Log in to vote</span>'}
+            </div>`}`;
 
         if (!isLocked) {
             card.querySelectorAll('.poll-card__btn').forEach(function (btn) {
@@ -4979,6 +5133,22 @@ function fmtGameWhen(eventId, iso) {
      */
     function stampHitRateChipFromValues(playerCell, gameValues, propLine) {
         if (!gameValues || gameValues.length === 0 || propLine === null) return;
+
+        // By Game table: "L10 6/10 · avg 27.4" for the side shown (game values run oldest to newest)
+        const l10 = playerCell.querySelector('.pp-l10');
+        if (l10) {
+            const vals = gameValues.slice(-10);
+            const n    = vals.length;
+            const hits = vals.filter(v => PROPS_SIDE === 'under' ? v < propLine : v > propLine).length;
+            const avg  = vals.reduce((a, b) => a + b, 0) / n;
+            const cls  = hits >= n * 0.6 ? 'is-good' : hits <= n * 0.4 ? 'is-bad' : '';
+            l10.innerHTML = `L${n} <b class="${cls}">${hits}/${n}</b> · avg ${Number.isInteger(avg) ? avg : avg.toFixed(1)}`;
+            l10.title     = `${hits} of his last ${n} games ${PROPS_SIDE} ${propLine}`;
+            l10.removeAttribute('aria-hidden');
+            const row = playerCell.closest('tr[data-player]');
+            if (row) row.dataset.hitRate = Math.round(hits / n * 100);
+            return;
+        }
 
         const total = gameValues.length;
         const hits  = gameValues.filter(v => v > propLine).length;
@@ -6246,7 +6416,12 @@ function fmtGameWhen(eventId, iso) {
                 const btn = cat && document.querySelector(`.game-detail[data-event-id="${CSS.escape(eventId)}"] .cat-tab-btn[data-cat="${CSS.escape(cat)}"]`);
                 if (!cat) step = 2;
                 else if (btn) { if (btn.classList.contains('is-active')) step = 2; else btn.click(); }
+
             } else {
+                if (market) {                                       // one market table shows at a time
+                    const chip = document.querySelector(`.game-detail[data-event-id="${CSS.escape(eventId)}"] .pm-chip[data-market="${CSS.escape(market)}"]`);
+                    if (chip && !chip.classList.contains('is-on')) chip.click();
+                }
                 const rows = document.querySelectorAll(`tr[data-event-id="${CSS.escape(eventId)}"][data-player]${market ? `[data-market="${CSS.escape(market)}"]` : ''}`);
                 const hit = [...rows].find(r => r.offsetParent && norm(r.dataset.player) === want);
                 if (hit) {

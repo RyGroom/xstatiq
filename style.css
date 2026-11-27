@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.66
+Version: 9.68
 Text Domain: statsight
 */
 
@@ -10775,3 +10775,208 @@ a.lvt-odds:hover { color: #e8eaed; border-color: #3a3f49; }
 
 /* Props page row opened from a deep link (Live Tracker's odds buttons) */
 tr.is-deep-linked td { background: rgba(76, 141, 255, 0.14) !important; transition: background-color 0.6s ease; }
+
+
+/* ── Props page, By Game view (Claude Design "Props — By Game"): sport tabs + view switcher in one row, game strip,
+      game header with the AI button, one-line poll, one market table at a time with sticky Player/Line/Best/EV
+      columns. Other views keep their own styles. ───────────────────────────────────────────────────────────── */
+.props-aggregator .pg-mono, .game-chip__time, .tab-game-count, .game-detail .line-stepper__val, .game-detail .col-best,
+.game-detail .col-ev, .game-detail .odds-cell, .poll-card__price, .poll-card__pct {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+
+/* top bar */
+.props-topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    border-bottom: 1px solid #1c1f26; margin-bottom: 20px; }
+.props-topbar .league-tabs { display: flex; gap: 4px; border-bottom: 0; margin: 0; padding: 0; overflow-x: auto; min-width: 0; }
+.props-topbar .league-tab-btn { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: -1px; font-size: 14px;
+    font-weight: 600; color: #a6abb4; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; white-space: nowrap; }
+.props-topbar .league-tab-btn:hover { color: #e8eaed; background: none; }
+.props-topbar .league-tab-btn.is-active { color: #4c8dff; border-bottom-color: #4c8dff; background: none; }
+.props-topbar .tab-game-count { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #1a1e26; color: #8b9099; margin: 0; }
+.props-topbar .league-tab-btn.is-active .tab-game-count { background: #4c8dff26; color: #7aaaff; }
+.props-modes { display: flex; gap: 2px; padding: 3px; margin-bottom: 8px; background: #12151b; border: 1px solid #1f232b; border-radius: 8px;
+    overflow-x: auto; scrollbar-width: none; }
+.props-modes::-webkit-scrollbar { display: none; }
+.props-mode { padding: 6px 12px; border: 0; border-radius: 6px; background: transparent; color: #8b9099; font: inherit; font-size: 13px;
+    font-weight: 500; white-space: nowrap; cursor: pointer; }
+.props-mode:hover { color: #e8eaed; }
+.props-mode.is-on { background: #232833; color: #e8eaed; }
+.props-mode .arb-count, .props-mode span { margin-left: 6px; }
+.props-aggregator .panel-view-toggle, .props-aggregator .panel-context { display: none; }
+.league-panel:not([data-view]) .panel-toolbar, .league-panel[data-view="games"] .panel-toolbar { display: none; }
+.league-panel[data-view]:not([data-view="games"]) .game-detail { display: none; }   /* the open game belongs to By Game only */
+
+/* game strip */
+.game-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; margin-bottom: 20px; scrollbar-width: none; }
+.game-strip::-webkit-scrollbar { display: none; }
+.game-chip { flex: none; display: flex; flex-direction: column; gap: 4px; min-width: 132px; padding: 9px 14px; border-radius: 10px;
+    background: #12151b; border: 1px solid #1f232b; color: #e8eaed; font: inherit; text-align: left; cursor: pointer; }
+.game-chip:hover { border-color: #2a2f38; }
+.game-chip.is-selected { background: #161b25; border-color: #4c8dff; }
+.game-chip__time { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: #6b717c; white-space: nowrap; }
+.game-chip.is-selected .game-chip__time { color: #7aaaff; }
+.game-chip__time .live-badge, .game-chip__time .ended-badge { font-size: 10px; padding: 1px 5px; }
+.game-chip__time .game-score { color: #e8eaed; font-weight: 600; }
+.game-chip__teams { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.game-chip__team { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.game-chip__team .team-logo { width: 22px; height: 22px; object-fit: contain; margin: 0; }
+.game-chip__team .rest-tag { display: none; }
+.game-chip__at { color: #5b606a; font-weight: 500; }
+.game-chip.game-row--ended { opacity: .55; cursor: default; }
+
+/* game header */
+.game-detail { display: flex; flex-direction: column; gap: 20px; }
+.game-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.game-head__text { display: flex; flex-direction: column; gap: 4px; margin-right: auto; min-width: 0; }
+.game-head__title { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; color: #e8eaed; }
+.game-head__at { color: #5b606a; font-weight: 500; }
+.game-head__sub { margin: 0; font-size: 13px; color: #8b9099; }
+.game-head__sub strong { color: #e8eaed; font-weight: 500; }
+.game-head__ai .ai-analysis-card__toggle { display: flex; align-items: center; gap: 10px; width: auto; padding: 10px 14px; border-radius: 10px;
+    background: linear-gradient(90deg, #4c8dff1a, #4c8dff08); border: 1px solid #4c8dff40; color: #e8eaed; font-size: 14px; font-weight: 600; }
+.game-head__ai .ai-analysis-card__toggle:hover { border-color: #4c8dff80; }
+.game-head__ai .ai-analysis-card__icon { color: #4c8dff; }
+.game-head__ai .ai-analysis-card__badge { font-size: 10px; font-weight: 700; letter-spacing: .08em; padding: 2px 6px; border-radius: 4px;
+    background: #4c8dff26; color: #7aaaff; }
+.game-head__ai .ai-analysis-card__chevron { display: none; }
+.game-detail .ai-analysis-card:not(.is-open) { display: none; }
+.game-detail .ai-analysis-card { margin: 0; }
+.game-detail .game-detail__score { margin: 0; }
+.game-detail .blowout-notice { margin: 0; }
+
+/* one-line poll */
+.game-detail .poll-card { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0; padding: 12px 14px 12px 18px;
+    background: #12151b; border: 1px solid #1f232b; border-radius: 12px; }
+.game-detail .poll-card__label { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: #6b717c; }
+.game-detail .poll-card__question { flex: 1 1 280px; min-width: 0; margin: 0; font-size: 14px; color: #e8eaed; }
+.game-detail .poll-card__actions { display: flex; align-items: center; gap: 8px; margin: 0; }
+.game-detail .poll-card__btn { display: flex; align-items: baseline; gap: 8px; width: auto; padding: 8px 14px; border-radius: 8px; background: #1a1e26;
+    border: 1px solid #2a2f38; color: #e8eaed; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.game-detail .poll-card__btn--under:hover { border-color: #f87171; }
+.game-detail .poll-card__btn--over:hover { border-color: #22c55e; }
+.game-detail .poll-card__price { color: #8b9099; font-weight: 500; }
+.game-detail .poll-card__hint { font-size: 12px; color: #6b717c; }
+.game-detail .poll-card__results { display: flex; align-items: center; gap: 10px; flex: 1 1 300px; font-size: 13px; }
+.game-detail .poll-card__pct { font-weight: 600; }
+.game-detail .poll-card__pct--under { color: #f87171; }
+.game-detail .poll-card__pct--over { color: #22c55e; }
+.game-detail .poll-card__bar { flex: 1; height: 8px; border-radius: 4px; overflow: hidden; display: flex; background: #1f232b; margin: 0; }
+.game-detail .poll-card__bar-fill--under { background: #f87171; }
+.game-detail .poll-card__bar-fill--over { background: #22c55e; }
+.game-detail .poll-card__count { color: #6b717c; margin: 0; }
+
+/* category tabs, market chips, tools */
+.game-detail .game-detail__cat-tabs { display: flex; flex-wrap: nowrap; gap: 24px; border-bottom: 1px solid #1c1f26; overflow-x: auto; margin: 0 0 -8px; scrollbar-width: none; }
+.game-detail .game-detail__cat-tabs::-webkit-scrollbar, .pm-chips::-webkit-scrollbar { display: none; }
+.game-detail .game-detail__cat-tabs[hidden] { display: none; }
+.game-detail .cat-tab-btn { padding: 10px 0; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+    color: #8b9099; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.game-detail .cat-tab-btn:hover { color: #e8eaed; background: none; }
+.game-detail .cat-tab-btn.is-active { color: #4c8dff; border-bottom-color: #4c8dff; background: none; }
+.game-detail .game-detail__controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; }
+.game-detail .game-detail__controls[hidden] { display: none; }
+.pm-chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1 1 auto; }
+.pm-chip { padding: 6px 12px; border-radius: 999px; border: 1px solid #1f232b; background: transparent; color: #a6abb4; font: inherit;
+    font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.pm-chip:hover { color: #e8eaed; }
+.pm-chip.is-on { background: #e8eaed; border-color: #e8eaed; color: #0a0c10; }
+.pm-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pm-side { display: flex; gap: 2px; padding: 3px; background: #12151b; border: 1px solid #1f232b; border-radius: 8px; }
+.pm-side__btn { padding: 5px 12px; border: 0; border-radius: 6px; background: transparent; color: #8b9099; font: inherit; font-size: 13px;
+    font-weight: 600; cursor: pointer; }
+.pm-side__btn.is-on { background: #232833; color: #e8eaed; }
+.game-detail .game-detail__search { width: 200px; padding: 8px 12px 8px 32px; border: 1px solid #1f232b; border-radius: 8px; color: #e8eaed;
+    font: inherit; font-size: 13px; outline: none;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E") no-repeat 11px center #12151b; }
+.game-detail .game-detail__search::placeholder { color: #6b717c; }
+.game-detail .game-detail__search:focus { border-color: #4c8dff; }
+.pm-sort { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #12151b; border: 1px solid #1f232b; border-radius: 8px;
+    font-size: 13px; color: #8b9099; }
+.pm-sort select { padding: 8px 0; border: 0; background: transparent; color: #e8eaed; font: inherit; font-weight: 500; outline: none; cursor: pointer; }
+.pm-sort select option { background: #12151b; }
+
+/* the odds table */
+.game-detail .game-detail__body { margin: 0; }
+.game-detail .market-section { margin: 0; }
+.game-detail .market-section__title { display: none; }
+.pt-frame { position: relative; border: 1px solid #1f232b; border-radius: 12px; overflow: hidden; background: #0d1015; }
+.pt-frame::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; width: 56px; pointer-events: none;
+    background: linear-gradient(90deg, #0d101500, #0d1015); opacity: 0; transition: opacity .2s; }
+.pt-frame.fade-r::after { opacity: 1; }
+.game-detail .pt-frame .props-table-wrap { border: 0; border-radius: 0; background: transparent; mask-image: none; -webkit-mask-image: none; }
+.game-detail .props-table--stepper { width: max-content; min-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.game-detail .props-table--stepper thead th { position: sticky; top: 0; padding: 12px 4px; background: #12151b; border-bottom: 1px solid #1f232b;
+    font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #6b717c; text-align: center;
+    width: 96px; overflow: hidden; text-overflow: ellipsis; }
+.game-detail .props-table--stepper tbody tr { border: 0; background: transparent; }
+.game-detail .props-table--stepper tbody tr:hover { background: transparent; }
+.game-detail .props-table--stepper tbody td { height: 60px; padding: 0 8px; border-top: 1px solid #171a21; background: #0d1015; }
+/* sticky Player / Line / Best / EV */
+.game-detail .props-table--stepper th:nth-child(-n+4), .game-detail .props-table--stepper tr[data-player] td:nth-child(-n+4) { position: sticky; z-index: 2; }
+.game-detail .props-table--stepper thead th:nth-child(-n+4) { z-index: 3; }
+.game-detail .props-table--stepper th:nth-child(1), .game-detail .props-table--stepper tr[data-player] td:nth-child(1) { left: 0; width: 250px; text-align: left; padding-left: 16px; }
+.game-detail .props-table--stepper th:nth-child(2), .game-detail .props-table--stepper tr[data-player] td:nth-child(2) { left: 250px; width: 112px; text-align: center; }
+.game-detail .props-table--stepper th:nth-child(3), .game-detail .props-table--stepper tr[data-player] td:nth-child(3) { left: 362px; width: 116px; text-align: left; }
+.game-detail .props-table--stepper th:nth-child(4), .game-detail .props-table--stepper tr[data-player] td:nth-child(4) { left: 478px; width: 72px; text-align: right;
+    padding-right: 12px; box-shadow: 1px 0 0 #1f232b; }
+.game-detail .props-table--stepper th.col-track-header { width: 104px; }
+/* team header rows */
+.game-detail .props-table--stepper tr.team-row td { height: auto; padding: 14px 0 8px; border-top: 1px solid #171a21; }
+.game-detail .props-table--stepper tbody tr.team-row:first-child td { border-top: 0; }
+.game-detail tr.team-row .team-section__header { position: sticky; left: 0; display: inline-flex; align-items: center; gap: 10px; padding: 0 16px;
+    margin: 0; background: transparent; border: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: #a6abb4; }
+.game-detail tr.team-row .team-logo--section { width: 18px; height: 18px; margin: 0; }
+.game-detail tr.team-row .team-section__name { font-size: inherit; color: inherit; }
+/* player cell */
+.game-detail .col-player { overflow: hidden; }
+.game-detail .pp { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.game-detail .pp-shot { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+    background: repeating-linear-gradient(135deg, #1a1e26 0 4px, #161a21 4px 8px); font-size: 10px; font-weight: 600; color: #6b717c; }
+.game-detail .pp-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: #1a1e26; }
+.game-detail .pp-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.game-detail .pp-name { font-weight: 600; color: #4c8dff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.game-detail .pp-name:hover { color: #7aaaff; }
+.game-detail .pp-sub { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 400; color: #6b717c; white-space: nowrap; overflow: hidden; }
+.game-detail .pp-sub .live-stat { margin: 0; font-size: 10px; padding: 1px 5px; }
+.game-detail .pp-l10:empty::before { content: ''; display: inline-block; width: 88px; height: 8px; border-radius: 4px; background: #171a21; }
+.game-detail .pp-l10 b { font-weight: 600; color: #e8eaed; }
+.game-detail .pp-l10 b.is-good { color: #4ade80; }
+.game-detail .pp-l10 b.is-bad { color: #f87171; }
+.game-detail .pp-yes { font-size: 12px; color: #6b717c; }
+/* line stepper */
+.game-detail .line-stepper { border: 1px solid #1f232b; border-radius: 7px; background: #12151b; }
+.game-detail .line-stepper__btn { width: 24px; height: 28px; color: #6b717c; }
+.game-detail .line-stepper__val { min-width: 40px; padding: 0 2px; font-size: 14px; font-weight: 600; text-align: center; border: 0; }
+/* best, EV, book cells */
+.game-detail .col-best { display: table-cell; }
+.game-detail .pb-price { display: block; font-weight: 700; color: #4ade80; }
+.game-detail .pb-book { display: block; font-family: 'Inter', system-ui, sans-serif; font-size: 11px; color: #8b9099; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game-detail .pb-none { color: #3a3f49; }
+.game-detail .col-ev { font-size: 13px; font-weight: 600; color: #6b717c; }
+.game-detail .col-ev.col-ev--pos { color: #4ade80; }
+.game-detail .props-table--stepper .odds-cell { min-width: 0; padding: 0 4px; border-left: 0; font-size: 14px; font-weight: 500; color: #c4c8cf;
+    text-align: center; cursor: pointer; }
+.game-detail .props-table--stepper .odds-cell:hover { background: #161b25; }
+.game-detail .props-table--stepper .odds-cell.odds-best { background: #22c55e14; }
+.game-detail .props-table--stepper .odds-badge--best { color: #4ade80; font-weight: 700; }
+.game-detail .props-table--stepper .odds-cell.odds-na { color: #3a3f49; }
+.game-detail .props-table--stepper .odds-trend { display: block; font-size: 9px; line-height: 1; }
+.game-detail .props-table--stepper .col-track { padding: 0 8px; }
+/* footer note */
+.pt-foot { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: -8px 0 0; font-size: 12px; color: #6b717c; }
+
+@media (max-width: 768px) {
+    .props-topbar { gap: 8px; }
+    .props-modes { margin-bottom: 8px; max-width: 100%; }
+    .game-head__title { font-size: 20px; }
+    .pm-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
+    .pm-tools { width: 100%; }
+    .game-detail .game-detail__search { flex: 1 1 140px; width: auto; }
+    /* on phones only the Player column stays pinned */
+    .game-detail .props-table--stepper th:nth-child(1), .game-detail .props-table--stepper tr[data-player] td:nth-child(1) { width: 170px; max-width: 170px; box-shadow: 1px 0 0 #1f232b; }
+    .game-detail .props-table--stepper th:nth-child(n+2):nth-child(-n+4), .game-detail .props-table--stepper tr[data-player] td:nth-child(n+2):nth-child(-n+4) { position: static; box-shadow: none; }
+    .game-detail .props-table--stepper th:nth-child(2), .game-detail .props-table--stepper tr[data-player] td:nth-child(2) { width: 104px; }
+    .game-detail .props-table--stepper th:nth-child(3), .game-detail .props-table--stepper tr[data-player] td:nth-child(3) { width: 96px; }
+    .game-detail .props-table--stepper th:nth-child(4), .game-detail .props-table--stepper tr[data-player] td:nth-child(4) { width: 64px; }
+    .game-detail .col-player { max-width: none; }
+}
