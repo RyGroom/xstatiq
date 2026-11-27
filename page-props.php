@@ -295,12 +295,22 @@ function fmtGameWhen(eventId, iso) {
 <div id="player-stats-modal" class="odds-modal player-modal" role="dialog" aria-modal="true" aria-labelledby="player-modal-title" hidden>
     <div class="odds-modal__backdrop"></div>
     <div class="odds-modal__dialog player-modal__dialog">
-        <div class="odds-modal__header player-modal__header">
-            <img class="player-modal__headshot" src="" alt="" hidden>
-            <h2 class="odds-modal__title" id="player-modal-title"></h2>
-            <button class="odds-modal__close" aria-label="Close">&times;</button>
+        <div class="pmx-head">
+            <div class="pmx-id">
+                <span class="pmx-shot"><img class="player-modal__headshot" src="" alt="" hidden></span>
+                <div class="pmx-who">
+                    <h2 class="pmx-name" id="player-modal-title"></h2>
+                    <div class="pmx-meta"></div>
+                </div>
+                <div class="pmx-actions">
+                    <button type="button" class="pmx-iconbtn pmx-watch" aria-label="Add to watchlist" aria-pressed="false" hidden>&#9734;</button>
+                    <button type="button" class="pmx-iconbtn odds-modal__close" aria-label="Close">&#10005;</button>
+                </div>
+            </div>
+            <div class="pmx-tip" hidden></div>
+            <div class="pmx-tabs" role="tablist" hidden></div>
         </div>
-        <div class="odds-modal__body player-modal__body">
+        <div class="player-modal__body pmx-body">
             <div class="player-modal__loading">Loading player data&hellip;</div>
             <div class="player-modal__content" hidden></div>
             <div class="player-modal__error" hidden></div>
@@ -3583,20 +3593,39 @@ function fmtGameWhen(eventId, iso) {
 
     let playerModalSourceRow = null; // the prop row that triggered the modal
 
+    // ── Player modal (header, prop tabs, prices, live panel, key numbers, last 10, game log) ──────────────
+    const pmMeta  = playerModal.querySelector('.pmx-meta');
+    const pmTabs  = playerModal.querySelector('.pmx-tabs');
+    const pmTip   = playerModal.querySelector('.pmx-tip');
+    const pmWatch = playerModal.querySelector('.pmx-watch');
+    const PM_HIDE_KEY = 'xs_pm_hide_limited';
+    // Limited games (backup snaps, garbage time) are left out of the numbers by default; the choice is remembered.
+    let pmHideLimited = (function () { try { return localStorage.getItem(PM_HIDE_KEY) !== '0'; } catch (e) { return true; } })();
+    let pm = null; // { name, sport, eventId, row, rows, side, team, opponent, detail, data, seq, poll }
+
+    function pmShowLoading() {
+        playerModalLoading.hidden    = false;
+        playerModalContent.hidden    = true;
+        playerModalError.hidden      = true;
+        playerModalContent.innerHTML = '';
+    }
+
     function openPlayerModal(playerName, sourceRow) {
         playerModalTitle.textContent = playerName;
         playerModalHeadshot.hidden   = true;
         playerModalHeadshot.src      = '';
-        playerModalLoading.hidden    = false;
-        playerModalContent.hidden    = true;
-        playerModalError.hidden      = true;
-        playerModalSourceRow         = sourceRow || null;
+        pmMeta.innerHTML  = '';
+        pmTabs.innerHTML  = '';
+        pmTabs.hidden     = true;
+        pmTip.hidden      = true;
+        pmWatch.hidden    = true;
+        playerModalSourceRow = sourceRow || null;
         // Destroy any existing chart before clearing the DOM
         if (playerChartInstance) {
             playerChartInstance.destroy();
             playerChartInstance = null;
         }
-        playerModalContent.innerHTML = '';
+        pmShowLoading();
 
         playerModal.hidden = false;
         document.body.classList.add('odds-modal-open');
@@ -3606,6 +3635,8 @@ function fmtGameWhen(eventId, iso) {
     function closePlayerModal() {
         playerModal.hidden = true;
         document.body.classList.remove('odds-modal-open');
+        if (pm?.poll) clearInterval(pm.poll);
+        pm = null;
     }
 
     playerModal.querySelector('.odds-modal__close').addEventListener('click', closePlayerModal);
@@ -3934,291 +3965,436 @@ function fmtGameWhen(eventId, iso) {
         playerModalContent.hidden = false;
     }
 
-    function renderPlayerStats(data, marketKey, propLine, opponentName, defense) {
-        // ── MMA: separate lightweight layout ──────────────────────────────────
-        if (data.mma) {
-            renderMmaFighterStats(data);
+    /** 'home' / 'away' for a row in a game's props table, from the team row above it. */
+    function rowTeamSide(row) {
+        for (let tr = row.previousElementSibling; tr; tr = tr.previousElementSibling) {
+            if (tr.classList.contains('team-row')) return tr.querySelector('.team-section__header')?.dataset.side || null;
+        }
+        return row.closest('.team-section')?.querySelector('.team-section__header')?.dataset.side || null;
+    }
+
+    /** The line a row shows: the stepper's value, 0.5 for yes/no props (one or more), or the alert button's. */
+    function rowLine(row) {
+        const v = parseFloat(row.querySelector('.line-stepper__val')?.textContent.trim());
+        if (!isNaN(v)) return v;
+        if (row.dataset.yn) return 0.5;
+        const a = parseFloat(row.querySelector('.alert-btn')?.dataset.line);
+        return isNaN(a) ? null : a;
+    }
+
+    /** The same player's rows in this game, one per market (alternate ladders skipped when the main line is there). */
+    function playerRows(row) {
+        const detail = row.closest('.game-detail');
+        if (!detail) return [row];
+        const name = row.dataset.player;
+        const byMarket = {};
+        detail.querySelectorAll('tr[data-player]').forEach(function (tr) {
+            if (tr.dataset.player === name && !byMarket[tr.dataset.market]) byMarket[tr.dataset.market] = tr;
+        });
+        const rows = Object.values(byMarket).filter(tr => {
+            const mk = tr.dataset.market;
+            return tr === row || !mk.endsWith('_alternate') || !byMarket[mk.replace(/_alternate$/, '')];
+        });
+        return rows.length ? rows : [row];
+    }
+
+    /** Best over and under prices for a row's current line, each with its book and EV vs the no-vig consensus. */
+    function rowPrices(row) {
+        const names    = row.closest('.game-detail')?.bookNames || {};
+        const bookName = bk => names[bk] || BOOK_LABELS[bk] || bk;
+        let bkData, bkList;
+        if (row.dataset.yn) {
+            bkData = JSON.parse(row.dataset.ynOdds || '{}');
+            bkList = Object.keys(bkData);
+        } else {
+            const src = row.querySelector('.line-stepper') || row.querySelector('td.col-line-stepper[data-lines]');
+            if (!src) return null;
+            const lineMap = JSON.parse(src.dataset.lines || '{}');
+            bkList = JSON.parse(src.dataset.books || '[]');
+            const val = src.querySelector('.line-stepper__val')?.textContent.trim();
+            bkData = lineMap[Object.keys(lineMap).find(k => fmtLine(k) === val) ?? val] || {};
+        }
+        const best = function (side) {
+            let b = null;
+            bkList.forEach(bk => {
+                const v = bkData[bk]?.[side];
+                if (v != null && (!b || oddsScore(v) > oddsScore(b.odds))) b = { odds: v, bk, book: bookName(bk) };
+            });
+            if (!b) return null;
+            const sided = side === 'over' ? bkData
+                : Object.fromEntries(Object.entries(bkData).map(([bk, o]) => [bk, { over: o?.under ?? null, under: o?.over ?? null }]));
+            const ev = calcEV(sided, bkList);
+            b.ev = ev && !ev.stale ? ev.ev : null;
+            return b;
+        };
+        return { yn: !!row.dataset.yn, over: best('over'), under: row.dataset.yn ? null : best('under') };
+    }
+
+    const pmNum = v => (v == null || isNaN(v)) ? '—' : (Math.round(v) === v ? String(v) : v.toFixed(1));
+
+    /** A round top for the chart's fixed scale (0 → max). */
+    function pmNiceMax(x) {
+        if (!(x > 0)) return 1;
+        const step = Math.pow(10, Math.floor(Math.log10(x)));
+        for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * step >= x) return m * step;
+        return 10 * step;
+    }
+
+    /**
+     * The log's columns for a prop, without the prop's own number (it gets its own column), with completions
+     * and attempts merged into one CMP/ATT column.
+     */
+    const PM_OWN_COL = {
+        player_pass_yds: 'passingYards', player_pass_tds: 'passingTouchdowns', player_pass_interceptions: 'interceptions',
+        player_rush_yds: 'rushingYards', player_rush_attempts: 'rushingAttempts', player_rush_tds: 'rushingTouchdowns',
+        player_reception_yds: 'receivingYards', player_receptions: 'receptions', player_reception_tds: 'receivingTouchdowns',
+        player_pass_longest_completion: 'longPassing', player_rush_longest: 'longRushing', player_reception_longest: 'longReception',
+    };
+    function pmStatCols(columns, marketKey) {
+        const own    = marketShortLabel(marketKey);
+        const ownKey = PM_OWN_COL[marketKey.replace(/_alternate$/, '')];
+        const cols = [];
+        const keys = Object.keys(columns || {});
+        keys.forEach(key => {
+            const header = columns[key];
+            if (key === 'passingAttempts' && keys.includes('completions')) return;
+            if (key === 'completions' && keys.includes('passingAttempts')) {
+                cols.push({ header: 'CMP/ATT', wide: true, get: s => `${s.completions ?? '—'}/${s.passingAttempts ?? '—'}` });
+                return;
+            }
+            if (header === own || key === ownKey) return;
+            cols.push({ header, wide: /^(FG|3PT|FT)$/.test(header), get: s => s[key] ?? '—' });
+        });
+        return cols;
+    }
+
+    function pmSyncWatch() {
+        const btn = pm?.row?.querySelector('.track-bet-btn');
+        pmWatch.hidden = !btn;
+        if (!btn) return;
+        const on = btn.classList.contains('track-bet-btn--watching');
+        pmWatch.classList.toggle('is-on', on);
+        pmWatch.setAttribute('aria-pressed', on ? 'true' : 'false');
+        pmWatch.setAttribute('aria-label', on ? 'On your watchlist' : 'Add to watchlist');
+        pmWatch.innerHTML = on ? '&#9733;' : '&#9734;';
+    }
+
+    function pmRenderTabs() {
+        const rows = pm.rows || [];
+        pmTabs.hidden = rows.length < 2;
+        pmTabs.innerHTML = rows.map((tr, i) => {
+            const on = tr === pm.row;
+            return `<button type="button" role="tab" class="pmx-tab${on ? ' is-active' : ''}" aria-selected="${on}" data-i="${i}">${escHtml(tr.dataset.marketLabel || marketShortLabel(tr.dataset.market))}</button>`;
+        }).join('');
+        pmTabs.querySelector('.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
+    /** Loads a prop into the modal: from the cache when it's fresh, otherwise from the server. */
+    function pmLoad(row) {
+        if (!pm) return;
+        if (pm.poll) { clearInterval(pm.poll); pm.poll = null; }
+        pm.row = row;
+        playerModalSourceRow = row;
+        pmRenderTabs();
+        pmSyncWatch();
+        const cached = playerStatsCache[`${pm.name}||${row.dataset.market}`];
+        if (cached && cached.stat_defense !== undefined && cached.live_game?.state !== 'in') {
+            pmRender(cached);
             return;
         }
+        pmShowLoading();
+        pmFetch(row, false);
+    }
 
-        const { columns, gamelog, averages, season_averages, games_played, live_game, season_avg_min, headshot, position, sport } = data;
+    function pmFetch(row, quiet) {
+        const seq       = ++pm.seq;
+        const marketKey = row.dataset.market || '';
+        const params = new URLSearchParams({
+            action:      'statsight_get_player_stats',
+            nonce:       statsightAjax.nonce,
+            sport:       pm.sport,
+            player_name: pm.name,
+            market_key:  marketKey,
+            event_id:    pm.eventId,
+            opponent:    pm.opponent || '',
+        });
+        fetch(statsightAjax.url + '?' + params.toString())
+            .then(r => r.json())
+            .then(function (json) {
+                if (!pm || seq !== pm.seq || playerModal.hidden) return; // closed, or another prop was picked
+                if (json.success) {
+                    playerStatsCache[`${pm.name}||${marketKey}`] = json.data;
+                    if (json.data.mma) { renderMmaFighterStats(json.data); return; }
+                    pmRender(json.data);
+                    if (!quiet) injectHitRateChip(row, json.data, marketKey, rowLine(row));
+                    // Live games refresh every 30 s while the modal is open on this prop.
+                    if (json.data.live_game?.state === 'in' && !pm.poll) {
+                        pm.poll = setInterval(() => { if (pm && !document.hidden) pmFetch(pm.row, true); }, 30000);
+                    }
+                } else if (!quiet) {
+                    playerModalLoading.hidden = true;
+                    playerModalError.innerHTML = json.data?.plan_required
+                        ? `<strong>Pro feature</strong> — Player intel &amp; hit rates are available on the Pro plan and above.<br><a href="${escHtml(statsightAjax.homeUrl)}" class="modal-upgrade-btn">View plans &rarr;</a>`
+                        : escHtml(json.data?.message || 'Could not load player data.');
+                    playerModalError.hidden = false;
+                }
+            })
+            .catch(function (err) {
+                if (!quiet && pm && seq === pm.seq) {
+                    playerModalLoading.hidden = true;
+                    playerModalError.textContent = err.message || 'Request failed.';
+                    playerModalError.hidden = false;
+                }
+            });
+    }
 
-        if (headshot) {
-            playerModalHeadshot.src    = headshot;
+    function pmRender(data) {
+        pm.data = data;
+        const row       = pm.row;
+        const marketKey = row.dataset.market || '';
+        const base      = marketKey.replace(/_alternate$/, '');
+        const line      = rowLine(row);
+        const isYn      = !!row.dataset.yn;
+        const short     = marketShortLabel(marketKey);
+        const games     = data.gamelog || [];
+        const live      = data.live_game?.state === 'in' ? data.live_game : null;
+        const sport     = data.sport || pm.sport;
+
+        if (data.headshot) {
+            playerModalHeadshot.src    = data.headshot;
             playerModalHeadshot.alt    = data.player || '';
             playerModalHeadshot.hidden = false;
         }
-        const colEntries = Object.entries(columns); // [[label, header], ...]
 
-        // Helper to render a stats row as <td> cells
-        const statCells = (stats) => colEntries
-            .map(([label]) => `<td>${escHtml(stats[label] ?? '—')}</td>`)
-            .join('');
+        // ── Header meta: position (its description is a tooltip), team · vs OPP, live clock ──
+        const posInfo = getPositionBlurb(sport, data.position);
+        const oppAbbr = data.stat_defense?.abbr || (pm.opponent ? shortTeam(pm.opponent, sport) : '');
+        const meta = [];
+        if (data.position) {
+            meta.push(`<button type="button" class="pmx-pos"${posInfo ? ` title="${escHtml(posInfo.label + ' — ' + posInfo.blurb)}"` : ''}>${escHtml(data.position)}</button>`);
+        }
+        if (pm.team || oppAbbr) {
+            meta.push(`<span>${escHtml(pm.team || '')}${pm.team && oppAbbr ? ' · ' : ''}${oppAbbr ? (pm.side === 'away' ? '@ ' : 'vs ') + escHtml(oppAbbr) : ''}</span>`);
+        }
+        if (live) {
+            meta.push(`<span class="pmx-live"><span class="pmx-live__dot"></span>LIVE${data.live?.clock ? ' ' + escHtml(data.live.clock) : ''}</span>`);
+        } else if (data.live_game?.state === 'post') {
+            meta.push('<span class="pmx-final">FINAL</span>');
+        }
+        pmMeta.innerHTML = meta.join('');
+        pmTip.textContent = posInfo ? `${posInfo.label}: ${posInfo.blurb}` : '';
+        pmTip.hidden = true;
 
-        // Header row
-        const headerCells = colEntries
-            .map(([, header]) => `<th>${escHtml(header)}</th>`)
-            .join('');
+        // ── Line + best prices ──
+        const prices = rowPrices(row);
+        let better = null;
+        if (prices?.over && prices?.under && (prices.over.ev != null || prices.under.ev != null)) {
+            better = (prices.under.ev ?? -Infinity) > (prices.over.ev ?? -Infinity) ? 'under' : 'over';
+        }
+        pm.better = better;
+        const priceBox = (side, word, p) => p ? `
+            <div class="pmx-price${better === side ? ' is-better' : ''}"${p.ev != null ? ` title="EV ${p.ev > 0 ? '+' : ''}${p.ev}% vs the no-vig consensus"` : ''}>
+                <span class="pmx-price__label">Best ${word} · ${escHtml(p.book)}</span>
+                <span class="pmx-price__odds">${fmtOdds(p.odds)}</span>
+            </div>` : '';
+        const unit = (short === 'Stat' ? '' : short.toLowerCase());
+        const lineHtml = `
+            <div class="pmx-line">
+                <div class="pmx-line__val">
+                    <span class="pmx-label">LINE</span>
+                    <span class="pmx-line__num">${isYn ? 'Yes' : escHtml(pmNum(line))} <span class="pmx-line__unit">${escHtml(isYn ? (row.dataset.marketLabel || '') : unit)}</span></span>
+                </div>
+                ${prices ? priceBox('over', isYn ? 'yes' : 'over', prices.over) + priceBox('under', 'under', prices.under) : ''}
+                ${row.querySelector('.alert-btn') ? '<button type="button" class="pmx-alert">Set alert</button>' : ''}
+            </div>`;
 
-        // Live game row is embedded in the gamelog table below.
+        // ── Live panel ──
+        let liveHtml = '';
+        if (live) {
+            const now   = live.value ?? 0;
+            const read  = data.live || {};
+            const proj  = read.proj ?? (read.done >= 0.15 ? Math.round(now / read.done * 10) / 10 : null);
+            const tone  = proj == null || line == null ? '' : proj > line ? ' is-over' : ' is-under';
+            const scale = Math.max((line || 0) * 1.5, (proj || 0) * 1.05, now * 1.05, 1);
+            const pct   = v => Math.min(100, Math.max(0, v / scale * 100)).toFixed(1) + '%';
+            const stats = pmStatCols(data.columns, marketKey).map(c => `<span>${escHtml(c.header)} <b>${escHtml(String(c.get(live.stats || {})))}</b></span>`);
+            const left  = read.out ? 'Out for the rest of the game'
+                        : read.min_left != null ? `~${Math.max(0, Math.round(read.min_left))} min left` : '';
+            const flags = (read.flags || []).filter(f => !/^(Running hot|Slow start)$/i.test(f));
+            liveHtml = `
+            <div class="pmx-livepanel${tone}">
+                <div class="pmx-livepanel__top">
+                    <div class="pmx-livepanel__now"><span class="pmx-livepanel__val">${escHtml(pmNum(now))}</span><span class="pmx-livepanel__of">${line != null ? `/ ${escHtml(pmNum(line))} so far` : 'so far'}</span></div>
+                    ${proj != null ? `<div class="pmx-livepanel__proj">Proj <span>${escHtml(proj.toFixed(1))}</span>${line != null ? ` · ${proj - line >= 0 ? '+' : ''}${(proj - line).toFixed(1)}` : ''}</div>` : ''}
+                </div>
+                <div class="pmx-bar">
+                    ${proj != null ? `<span class="pmx-bar__proj" style="width:${pct(proj)}"></span>` : ''}
+                    <span class="pmx-bar__now" style="width:${pct(now)}"></span>
+                    ${line != null ? `<span class="pmx-bar__tick" style="left:${pct(line)}"></span>` : ''}
+                </div>
+                <div class="pmx-livepanel__stats">
+                    ${stats.join('')}
+                    ${flags.length ? `<span class="pmx-livepanel__flag">${escHtml(flags.join(' · '))}</span>` : ''}
+                    ${left ? `<span class="pmx-livepanel__left">${escHtml(left)}</span>` : ''}
+                </div>
+            </div>`;
+        }
 
-        // Recent games log
-        let gamelogHtml = '';
-        let gamelogChartData = null; // initialised after innerHTML is set
-        if (gamelog && gamelog.length > 0) {
-            // The market's number in each game, for the chart bars and hit rate
-            const chartValues = gamelog.map(gameValue);
-            const counted     = chartValues.filter(v => v !== null);
-
-            // Hit rate summary badge
-            let hitRateHtml = '';
-            if (propLine !== null && counted.length) {
-                const hits = counted.filter(v => v > propLine).length;
-                const pct  = Math.round((hits / counted.length) * 100);
-                const cls  = pct >= 60 ? 'hit-rate--high' : pct <= 40 ? 'hit-rate--low' : 'hit-rate--mid';
-                hitRateHtml = `<span class="hit-rate ${cls}">${hits}/${counted.length} over ${propLine} (${pct}%)</span>`;
+        // ── Key numbers (limited games left out when hidden) ──
+        const hasLimited = games.some(g => g.limited);
+        const hide       = pmHideLimited && hasLimited;
+        const used       = games.filter(g => g.value != null && !(hide && g.limited));
+        const vals       = used.map(g => g.value);
+        const fullCount  = games.filter(g => !g.limited).length;
+        const n          = vals.length;
+        const sample     = hide ? `${n} full game${n === 1 ? '' : 's'}` : `L${games.length}`;
+        const sorted     = vals.slice().sort((a, b) => a - b);
+        const median     = n ? (n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2) : null;
+        const avg        = n ? vals.reduce((s, v) => s + v, 0) / n : null;
+        let hitText = '—', hitTone = '';
+        if (line != null && n) {
+            const hits = vals.filter(v => v > line).length;
+            const rate = hits / n;
+            hitText = `${hits}/${n} ${isYn ? 'yes' : 'over'}`;
+            hitTone = rate >= 0.6 ? ' is-pos' : rate <= 0.4 ? ' is-neg' : '';
+        }
+        const seasonAvg = hide ? data.market_season_full : data.market_season_avg;
+        let defTile = '';
+        if (data.stat_defense) {
+            const d = data.stat_defense;
+            defTile = `<div class="pmx-tile" title="Rank among ${d.team_count} teams by ${escHtml(d.unit)} allowed this season (#1 allows the fewest)">
+                <span class="pmx-tile__label">${escHtml(d.abbr)} ${escHtml(d.label)}</span>
+                <span class="pmx-tile__val">#${d.rank} <small>${escHtml(pmNum(d.per_game))} ${escHtml(d.unit)}</small></span></div>`;
+        } else if (pm.opponent && pm.detail?.dataset.defense) {
+            // No stat-specific rank for this prop: points allowed, from the standings.
+            let defense = null;
+            try { defense = JSON.parse(pm.detail.dataset.defense); } catch (e) { defense = null; }
+            const norm = t => t.toLowerCase().replace('los angeles', 'la').replace('new york', 'ny').replace('golden state', 'gs');
+            const key  = defense && Object.keys(defense).find(k => { const a = norm(k), b = norm(pm.opponent); return a === b || a.includes(b) || b.includes(a); });
+            if (key) {
+                const d = defense[key];
+                defTile = `<div class="pmx-tile" title="Rank among ${d.team_count} teams by points allowed (#1 allows the fewest)">
+                    <span class="pmx-tile__label">${escHtml(oppAbbr || shortTeam(key, sport))} defense</span>
+                    <span class="pmx-tile__val">#${d.pts_rank} <small>${escHtml(pmNum(d.pts_allowed))} pts/g</small></span></div>`;
             }
+        }
+        const tilesHtml = games.length ? `
+            <div class="pmx-tiles">
+                <div class="pmx-tile"><span class="pmx-tile__label">Hit rate · ${escHtml(sample)}</span><span class="pmx-tile__val${hitTone}">${escHtml(hitText)}</span></div>
+                <div class="pmx-tile"><span class="pmx-tile__label">Avg · ${escHtml(sample)}</span><span class="pmx-tile__val">${escHtml(pmNum(avg == null ? null : Math.round(avg * 10) / 10))}${seasonAvg != null && avg != null && Math.abs(seasonAvg - avg) >= 0.05 ? ` <small>season ${escHtml(pmNum(seasonAvg))}</small>` : ''}</span></div>
+                <div class="pmx-tile"><span class="pmx-tile__label">Median</span><span class="pmx-tile__val">${escHtml(pmNum(median))}</span></div>
+                ${defTile}
+            </div>` : '';
 
-            // Game-by-game table, newest first; rows tinted by whether the market went over the line
-            const gameRows = gamelog.map(function (g, i) {
-                const v   = chartValues[i];
-                const cls = propLine !== null && v !== null ? (v > propLine ? 'player-modal__game--hit' : 'player-modal__game--miss') : '';
-                const res = g.result ? ` <span class="player-modal__game-res">${escHtml(g.result)}</span>` : '';
-                return `<tr class="${cls}">
-                        <td>${escHtml(g.date)}</td>
-                        <td>${g.at_vs === '@' ? '@' : 'vs'} ${escHtml(g.opponent)}${res}</td>
-                        ${counted.length ? `<td class="player-modal__game-val">${v !== null ? escHtml(String(v)) : '—'}</td>` : ''}
-                        ${statCells(g.stats)}
-                    </tr>`;
-            }).reverse().join('');
-            const gameTableHtml = `
-                    <div class="props-table-wrap player-modal__gamelog-wrap">
-                        <table class="props-table player-modal__table player-modal__gamelog-table">
-                            <thead><tr><th>Date</th><th>Opp</th>${counted.length ? `<th>${escHtml(marketShortLabel(marketKey))}</th>` : ''}${headerCells}</tr></thead>
-                            <tbody>${gameRows}</tbody>
-                        </table>
-                    </div>`;
+        // ── Small-sample warning ──
+        const warnHtml = data.limited_rule && hasLimited && fullCount < 5 ? `
+            <div class="pmx-warn"><span class="pmx-warn__mark">!</span><span>Only <b>${fullCount} full game${fullCount === 1 ? '' : 's'}</b> in the last ${games.length}; the rest were limited (${escHtml(data.limited_rule)}). Treat the hit rate and averages as a small sample.</span></div>` : '';
 
-            // Averages strip (replaces the averages table rows)
-            // label = ESPN key (e.g. 'FGM'), header = display name (e.g. 'FG')
-            const avgItems = colEntries
-                .map(([label, header]) => `
-                    <div class="player-modal__avg-item">
-                        <span class="player-modal__avg-item-label">${escHtml(header)}</span>
-                        <span class="player-modal__avg-item-val">${escHtml(averages[label] ?? '—')}</span>
-                    </div>`).join('');
+        // ── Last 10 chart (fixed scale, oldest → newest) ──
+        let chartHtml = '';
+        const nums = games.map(g => g.value).filter(v => v != null);
+        if (nums.length) {
+            const max  = pmNiceMax(Math.max(...nums, line || 0) * 1.12);
+            const PLOT = 152; // plot height under the 18px label space
+            const bars = games.map(g => {
+                const v   = g.value;
+                const cls = g.limited ? 'is-ltd' : v == null ? 'is-na' : line == null ? '' : v > line ? 'is-over' : 'is-under';
+                const h   = v == null ? 0 : Math.max(v / max * 100, g.limited ? 2 : 3);
+                const dim = hide && g.limited ? ' is-dim' : '';
+                const tip = `${g.at_vs === '@' ? '@' : 'vs'} ${g.opponent} · ${g.date} · ${v == null ? 'no stat' : pmNum(v)}${g.limited ? ' (limited)' : ''}`;
+                return `<div class="pmx-chart__col ${cls}${dim}" title="${escHtml(tip)}">
+                    <span class="pmx-chart__val">${escHtml(g.limited || (v == null ? '—' : pmNum(v)))}</span>
+                    <span class="pmx-chart__bar" style="height:${h.toFixed(1)}%"></span></div>`;
+            }).join('');
+            const xs = games.map(g => `<div class="pmx-chart__x${hide && g.limited ? ' is-dim' : ''}"><span>${escHtml(g.opponent)}</span><small>${escHtml(g.date)}</small></div>`).join('');
+            const lineY = line != null && line <= max ? (line / max * PLOT).toFixed(1) : null;
+            chartHtml = `
+            <div class="pmx-chart">
+                <div class="pmx-chart__head">
+                    <span class="pmx-section-title">LAST ${games.length} GAMES</span>
+                    ${hasLimited ? `<button type="button" class="pmx-toggle" role="switch" aria-checked="${pmHideLimited}"${data.limited_rule ? ` title="Limited: ${escHtml(data.limited_rule)}"` : ''}><span class="pmx-toggle__track"><span class="pmx-toggle__knob"></span></span>Hide limited games</button>` : ''}
+                </div>
+                <div class="pmx-chart__plot">
+                    ${bars}
+                    ${lineY != null ? `<span class="pmx-chart__line" style="bottom:${lineY}px"></span><span class="pmx-chart__tag" style="bottom:${lineY}px">${escHtml(pmNum(line))}</span>` : ''}
+                </div>
+                <div class="pmx-chart__xs">${xs}</div>
+            </div>`;
+        }
 
-            const seasonLabel = games_played ? `Season (${games_played}g)` : 'Season';
-            const seasonAvgItems = colEntries
-                .map(([label, header]) => `
-                    <div class="player-modal__avg-item">
-                        <span class="player-modal__avg-item-label">${escHtml(header)}</span>
-                        <span class="player-modal__avg-item-val">${escHtml(season_averages?.[label] ?? '—')}</span>
-                    </div>`).join('');
-
-            const showChart = counted.length > 0;
-            const canvasId  = 'player-gamelog-chart';
-
-            gamelogHtml = `
-                <div class="player-modal__section">
-                    ${live_game ? `
-                    <div class="props-table-wrap player-modal__gamelog-wrap">
-                        <table class="props-table player-modal__table player-modal__gamelog-table">
-                            <thead>
-                                <tr>
-                                    <th>Status</th>
-                                    ${headerCells}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr class="${live_game.state === 'in' ? 'player-modal__live-row' : 'player-modal__final-row'}">
-                                    <td>${live_game.state === 'in' ? '<span class="live-badge">LIVE</span>' : 'Final'}</td>
-                                    ${statCells(live_game.stats)}
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                    ${live_game.state === 'in' && sport && sport.includes('basketball') && (live_game.min || season_avg_min) ? `
-                    <div class="player-modal__minutes-bar">
-                        <div class="player-modal__minutes-values">
-                            <span class="player-modal__minutes-label">Minutes this game</span>
-                            <span class="player-modal__minutes-nums">
-                                <strong>${escHtml(live_game.min ?? '—')}</strong>
-                                <span class="player-modal__minutes-sep">/</span>
-                                <span class="player-modal__minutes-avg" title="Season average">${season_avg_min !== null ? season_avg_min + ' avg' : '—'}</span>
-                            </span>
-                        </div>
-                        <p class="player-modal__minutes-note">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                            Player minutes can fluctuate based on injuries to other players, foul trouble, or how the game is unfolding.
-                        </p>
-                    </div>` : ''}` : ''}
-                    <h3 class="player-modal__section-title">Last ${gamelog.length} Games ${hitRateHtml}</h3>
-                    ${showChart
-                        ? `<div class="player-modal__chart-wrap">
-                               <canvas id="${canvasId}" aria-label="Recent game performance chart" role="img"></canvas>
-                           </div>`
-                        : ''}
-                    <div class="player-modal__avgs-strip">
-                        <div class="player-modal__avgs-group">
-                            <span class="player-modal__avgs-group-label">L${gamelog.length} Avg</span>
-                            <div class="player-modal__avgs-group-items">${avgItems}</div>
-                        </div>
-                        <div class="player-modal__avgs-group">
-                            <span class="player-modal__avgs-group-label">${escHtml(seasonLabel)}</span>
-                            <div class="player-modal__avgs-group-items">${seasonAvgItems}</div>
-                        </div>
-                    </div>
-                    ${gameTableHtml}
+        // ── Game log, newest first ──
+        let logHtml = '';
+        if (games.length) {
+            const cols = pmStatCols(data.columns, marketKey);
+            // Desktop columns share the width; phones size them to their content and scroll sideways if needed.
+            const tmpl  = ['minmax(52px,1.1fr)', 'minmax(92px,1.3fr)', 'minmax(56px,1fr)']
+                .concat(cols.map(c => c.wide ? 'minmax(60px,1fr)' : 'minmax(38px,.6fr)')).join(' ');
+            const tmplM = ['minmax(40px,auto)', 'minmax(84px,1fr)', 'minmax(34px,auto)']
+                .concat(cols.map(c => c.wide ? 'minmax(40px,auto)' : 'minmax(20px,auto)')).join(' ');
+            const minW  = 210 + cols.reduce((s, c) => s + (c.wide ? 64 : 44), 0);
+            const style = `--pmx-cols:${tmpl};--pmx-cols-m:${tmplM}`;
+            const head = `<div class="pmx-log__row pmx-log__row--head" style="${style}"><span>DATE</span><span>OPP</span><span class="num">${escHtml(short === 'Stat' ? 'STAT' : short)}</span>${cols.map(c => `<span class="num">${escHtml(c.header)}</span>`).join('')}</div>`;
+            const rows = games.slice().reverse().map(g => {
+                const v    = g.value;
+                const tone = g.limited ? 'is-ltd' : v == null || line == null ? '' : v > line ? 'is-over' : 'is-under';
+                const res  = (g.result || '').charAt(0);
+                return `<div class="pmx-log__row${hide && g.limited ? ' is-dim' : ''}" style="${style}">
+                    <span class="pmx-log__date">${escHtml(g.date)}</span>
+                    <span class="pmx-log__opp">${g.at_vs === '@' ? '@' : 'vs'} ${escHtml(g.opponent)}${res ? ` <span class="pmx-res pmx-res--${res === 'W' ? 'w' : 'l'}">${escHtml(res)}</span>` : ''}${g.limited ? ` <span class="pmx-ltd">${escHtml(g.limited)}</span>` : ''}</span>
+                    <span class="num pmx-log__val ${tone}">${escHtml(pmNum(v))}</span>
+                    ${cols.map(c => `<span class="num">${escHtml(String(c.get(g.stats || {})))}</span>`).join('')}
                 </div>`;
-
-            if (showChart) {
-                gamelogChartData = {
-                    canvasId,
-                    labels:   gamelog.map(g => g.opponent),
-                    tooltips: gamelog.map(g => ({ date: g.date, opp: g.opponent, result: g.result })),
-                    values:   chartValues,
-                    propLine,
-                };
-            }
+            }).join('');
+            logHtml = `<div class="pmx-log"><div class="pmx-log__grid" style="--pmx-minw:${minW}px">${head}${rows}</div></div>`;
         } else {
-            gamelogHtml = `<p class="player-modal__empty-msg">No recent game data available.</p>`;
+            logHtml = '<p class="player-modal__empty-msg">No recent game data available.</p>';
         }
 
-        // Opponent defense ranking block
-        let defenseHtml = '';
-        if (opponentName && defense) {
-            // Fuzzy match opponent name to defense map key
-            const normOpp = opponentName.toLowerCase().replace('los angeles','la').replace('new york','ny').replace('golden state','gs');
-            const matchKey = Object.keys(defense).find(k => {
-                const nk = k.toLowerCase().replace('los angeles','la').replace('new york','ny').replace('golden state','gs');
-                return nk === normOpp || nk.includes(normOpp) || normOpp.includes(nk);
-            });
-            if (matchKey) {
-                const { pts_rank, pts_allowed, team_count } = defense[matchKey];
-                const rankCls = pts_rank <= Math.ceil(team_count / 3)  ? 'def-rank--good'
-                              : pts_rank >= Math.floor(team_count * 2 / 3) ? 'def-rank--bad'
-                              : 'def-rank--mid';
-                defenseHtml = `
-                    <div class="player-modal__section player-modal__defense">
-                        <h3 class="player-modal__section-title">Opponent Defense</h3>
-                        <div class="def-rank-row">
-                            <span class="def-rank-label">${escHtml(matchKey)}</span>
-                            <span class="def-rank-badge ${rankCls}" title="${pts_allowed} pts allowed per game">
-                                #${pts_rank} of ${team_count} — ${pts_allowed} pts/g allowed
-                            </span>
-                        </div>
-                    </div>`;
-            }
-        }
-
-        // Position blurb
-        let positionHtml = '';
-        const posInfo = getPositionBlurb(sport, position);
-        if (posInfo) {
-            positionHtml = `
-                <div class="player-position-blurb">
-                    <span class="player-position-blurb__badge">${escHtml(position)}</span>
-                    <span class="player-position-blurb__label">${escHtml(posInfo.label)}</span>
-                    <p class="player-position-blurb__text">${escHtml(posInfo.blurb)}</p>
-                </div>`;
-        }
-
-        playerModalContent.innerHTML = positionHtml + defenseHtml + gamelogHtml;
+        playerModalContent.innerHTML = lineHtml + liveHtml + tilesHtml + warnHtml + chartHtml + logHtml;
         playerModalLoading.hidden    = true;
+        playerModalError.hidden      = true;
         playerModalContent.hidden    = false;
+    }
 
-        // Initialise Chart.js bar chart if we have data
-        if (gamelogChartData) {
-            const canvas = document.getElementById(gamelogChartData.canvasId);
-            if (canvas && typeof Chart !== 'undefined') {
-                const { labels, tooltips, values, propLine: line } = gamelogChartData;
-
-                // Colour each bar: green = hit (> line), red = miss (≤ line)
-                const barColors = values.map(v => v !== null && line !== null && v > line
-                    ? 'rgba(72, 187, 120, 0.85)'   // green hit
-                    : 'rgba(252, 129, 129, 0.85)'); // red miss
-
-                // CSS variable colours for the chart theme
-                const style   = getComputedStyle(document.documentElement);
-                const textDim = style.getPropertyValue('--color-text-dim').trim() || '#8a9ab5';
-                const gridCol = style.getPropertyValue('--color-border').trim()   || '#2a3347';
-
-                playerChartInstance = new Chart(canvas, {
-                    type: 'bar',
-                    data: {
-                        labels,
-                        datasets: [{
-                            data:            values,
-                            backgroundColor: barColors,
-                            borderRadius:    4,
-                            borderSkipped:   false,
-                        }],
-                    },
-                    options: {
-                        responsive:          true,
-                        maintainAspectRatio: false,
-                        animation:           false,
-                        plugins: {
-                            legend: { display: false },
-                            tooltip: {
-                                callbacks: {
-                                    title: function (ctx) {
-                                        const i = ctx[0].dataIndex;
-                                        const t = tooltips[i];
-                                        return `${t.opp} — ${t.date}`;
-                                    },
-                                    label: function (ctx) {
-                                        const i   = ctx.dataIndex;
-                                        const val = ctx.parsed.y;
-                                        const t   = tooltips[i];
-                                        const hitStr = line !== null
-                                            ? (val > line ? ' ✓ Hit' : ' ✗ Miss')
-                                            : '';
-                                        return [`Value: ${val}${hitStr}`, `Result: ${t.result}`];
-                                    },
-                                },
-                            },
-                        },
-                        scales: {
-                            x: {
-                                ticks: { color: textDim, font: { size: 11 } },
-                                grid:  { color: gridCol },
-                            },
-                            y: {
-                                beginAtZero: true,
-                                ticks: { color: textDim, font: { size: 11 } },
-                                grid:  { color: gridCol },
-                            },
-                        },
-                    },
-                    plugins: [{
-                        // Inline plugin: draws a dashed horizontal line at the prop line
-                        id: 'propLine',
-                        afterDraw: function (chart) {
-                            if (line === null) return;
-                            const { ctx, scales: { y, x } } = chart;
-                            const yPx = y.getPixelForValue(line);
-                            ctx.save();
-                            ctx.beginPath();
-                            ctx.moveTo(x.left, yPx);
-                            ctx.lineTo(x.right, yPx);
-                            ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-                            ctx.lineWidth   = 2;
-                            ctx.setLineDash([6, 4]);
-                            ctx.stroke();
-                            // Label on the right
-                            ctx.fillStyle  = 'rgba(255, 255, 255, 0.9)';
-                            ctx.font       = 'bold 11px sans-serif';
-                            ctx.textAlign  = 'right';
-                            ctx.fillText(`Line: ${line}`, x.right - 4, yPx - 5);
-                            ctx.restore();
-                        },
-                    }],
-                });
+    // Modal controls: prop tabs, position tooltip, watchlist, alert, hide-limited toggle.
+    pmTabs.addEventListener('click', function (e) {
+        const tab = e.target.closest('.pmx-tab');
+        if (!tab || !pm) return;
+        const row = pm.rows[+tab.dataset.i];
+        if (row && row !== pm.row) pmLoad(row);
+    });
+    pmMeta.addEventListener('click', function (e) {
+        if (e.target.closest('.pmx-pos') && pmTip.textContent) pmTip.hidden = !pmTip.hidden;
+    });
+    pmWatch.addEventListener('click', function (e) {
+        e.stopPropagation();
+        const btn = pm?.row?.querySelector('.track-bet-btn');
+        if (!btn) return;
+        btn.click();
+        setTimeout(pmSyncWatch, 60);
+        setTimeout(pmSyncWatch, 900);
+    });
+    playerModalContent.addEventListener('click', function (e) {
+        if (!pm) return;
+        if (e.target.closest('.pmx-toggle')) {
+            pmHideLimited = !pmHideLimited;
+            try { localStorage.setItem(PM_HIDE_KEY, pmHideLimited ? '1' : '0'); } catch (err) { /* private mode */ }
+            if (pm.data) pmRender(pm.data);
+            return;
+        }
+        if (e.target.closest('.pmx-alert')) {
+            // The row's own bell opens the alert popover; then point it at the better-value side and its price.
+            e.stopPropagation();
+            const btn = pm.row.querySelector('.alert-btn');
+            if (!btn) return;
+            btn.click();
+            if (!alertPopover.hidden && alertDeleteBtn.hidden && pm.better) {
+                const p = rowPrices(pm.row)?.[pm.better];
+                alertDirection.value = pm.better;
+                if (p) alertOddsInput.value = p.odds;
             }
         }
-    }
+    });
 
     // Delegated click on player name cells (props, arb, and sharp tables)
     document.addEventListener('click', function (e) {
@@ -4230,72 +4406,29 @@ function fmtGameWhen(eventId, iso) {
 
         const playerName = row.dataset.player  || '';
         const eventId    = row.dataset.eventId || '';
-        const marketKey  = row.dataset.market  || '';
         const sport      = row.closest('[data-sport-key]')?.dataset.sportKey
                         || row.closest('.league-panel')?.dataset.sportKey || '';
-        const propLine   = parseFloat(row.querySelector('.line-stepper__val')?.textContent.trim()) || null;
 
         // Sports with no ESPN gamelog / player history support — names are not clickable.
         if (sport.startsWith('soccer_')) return;
-
-        // Determine which team is the opponent for this player
-        const detail     = row.closest('.game-detail');
-        const detHome    = detail?.dataset.home || '';
-        const detAway    = detail?.dataset.away || '';
-        const defenseRaw = detail?.dataset.defense || '';
-        const defense    = defenseRaw ? JSON.parse(defenseRaw) : null;
-
-        // Classify player side to find opponent team name
-        const teamSection = row.closest('.team-section');
-        const playerSide  = teamSection?.querySelector('.team-section__header')?.dataset.side || null;
-        const opponentName = playerSide === 'home' ? detAway
-                           : playerSide === 'away' ? detHome
-                           : null;
-
         if (!playerName) return;
 
-        // Build a readable title: "Devin Booker — Points"
-        const marketHeader = row.closest('.market-section')
-            ?.querySelector('.market-section__title')
-            ?.textContent.trim() || '';
-        const modalTitle = marketHeader ? `${playerName} — ${marketHeader}` : playerName;
+        // The player's team and opponent, from the team row above him in the game's table
+        const detail = row.closest('.game-detail');
+        const side   = detail ? rowTeamSide(row) : null;
+        const home   = detail?.dataset.home || '';
+        const away   = detail?.dataset.away || '';
 
-        openPlayerModal(modalTitle, row);
-
-        const params = new URLSearchParams({
-            action:      'statsight_get_player_stats',
-            nonce:       statsightAjax.nonce,
-            sport:       sport,
-            player_name: playerName,
-            market_key:  marketKey,
-            event_id:    eventId,
-        });
-
-        fetch(statsightAjax.url + '?' + params.toString())
-            .then(r => r.json())
-            .then(function (json) {
-                if (!playerModal.hidden) { // only render if still open
-                    if (json.success) {
-                        playerStatsCache[`${playerName}||${marketKey}`] = json.data;
-                        renderPlayerStats(json.data, marketKey, propLine, opponentName, defense);
-                        // Inject hit-rate chip back into the source row
-                        injectHitRateChip(row, json.data, marketKey, propLine);
-                    } else {
-                        playerModalLoading.hidden = true;
-                        playerModalError.innerHTML = json.data?.plan_required
-                            ? `<strong>Pro feature</strong> — Player intel &amp; hit rates are available on the Pro plan and above.<br><a href="${escHtml(statsightAjax.homeUrl)}" class="modal-upgrade-btn">View plans &rarr;</a>`
-                            : escHtml(json.data?.message || 'Could not load player data.');
-                        playerModalError.hidden = false;
-                    }
-                }
-            })
-            .catch(function (err) {
-                if (!playerModal.hidden) {
-                    playerModalLoading.hidden = true;
-                    playerModalError.textContent = err.message || 'Request failed.';
-                    playerModalError.hidden = false;
-                }
-            });
+        openPlayerModal(playerName, row);
+        if (pm?.poll) clearInterval(pm.poll);
+        pm = {
+            name: playerName, sport, eventId, detail, side, row,
+            rows:     playerRows(row),
+            team:     side === 'home' ? home : side === 'away' ? away : '',
+            opponent: side === 'home' ? away : side === 'away' ? home : '',
+            seq: 0, poll: null, data: null, better: null,
+        };
+        pmLoad(row);
     });
 
     /**

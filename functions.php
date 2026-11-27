@@ -4736,6 +4736,190 @@ function statsight_ajax_get_hit_rates(): void {
 add_action( 'wp_ajax_statsight_get_hit_rates',        'statsight_ajax_get_hit_rates' );
 add_action( 'wp_ajax_nopriv_statsight_get_hit_rates', 'statsight_ajax_get_hit_rates' );
 
+/**
+ * How the player modal tells a real game from a limited one (a backup QB's kneel-downs, a garbage-time NBA stint),
+ * so hit rates and averages aren't dragged down by games he barely played. By sport and the prop's role:
+ * 'minutes' (NBA: under 10 minutes), 'pass' (QB props: under 10 attempts), 'touches' (RB: under 5 carries plus
+ * catches), 'snaps' (WR/TE: under 20% of snaps, from the engine's nfl_usage). Null for sports with no rule.
+ */
+function statsight_limited_rule( string $sport, string $market_key, ?string $position ): ?array {
+    $mk  = preg_replace( '/_alternate$/', '', $market_key );
+    $pos = strtoupper( (string) $position );
+    if ( str_starts_with( $sport, 'basketball' ) ) {
+        return [ 'kind' => 'minutes', 'text' => 'under 10 minutes' ];
+    }
+    if ( ! str_starts_with( $sport, 'americanfootball' ) ) return null;
+    if ( preg_match( '/^player_(sacks|solo_tackles|tackles_assists|defensive_interceptions|kicking|field_goals|pats)/', $mk ) ) return null;
+
+    if ( str_starts_with( $mk, 'player_pass_' ) || 'QB' === $pos ) {
+        return [ 'kind' => 'pass', 'text' => 'under 10 pass attempts' ];
+    }
+    if ( in_array( $pos, [ 'RB', 'FB' ], true ) || ( '' === $pos && str_starts_with( $mk, 'player_rush_' ) ) ) {
+        return [ 'kind' => 'touches', 'text' => 'under 5 touches' ];
+    }
+    if ( in_array( $pos, [ 'WR', 'TE' ], true ) || ( '' === $pos && str_starts_with( $mk, 'player_reception' ) ) ) {
+        return [ 'kind' => 'snaps', 'text' => 'under 20% of snaps' ];
+    }
+    return null;
+}
+
+/** 'DNP' (no role at all), 'LTD' (limited) or null (a real game) for one game-log entry under a rule. */
+function statsight_game_limited( ?array $rule, array $named, ?float $snap_pct ): ?string {
+    if ( ! $rule ) return null;
+    $num = fn( string $k ): ?float => statsight_stat_to_float( $named[ $k ] ?? null );
+    switch ( $rule['kind'] ) {
+        case 'minutes':
+            $v = $num( 'minutes' );
+            return null === $v ? null : ( $v <= 0 ? 'DNP' : ( $v < 10 ? 'LTD' : null ) );
+        case 'pass':
+            $v = $num( 'passingAttempts' );
+            return null === $v ? null : ( $v <= 0 ? 'DNP' : ( $v < 10 ? 'LTD' : null ) );
+        case 'touches':
+            $c = $num( 'rushingAttempts' );
+            $r = $num( 'receptions' );
+            if ( null === $c && null === $r ) return null;
+            $v = (float) $c + (float) $r;
+            return $v <= 0 ? 'DNP' : ( $v < 5 ? 'LTD' : null );
+        case 'snaps':
+            // Without snap counts for the game there's no telling a quiet game from a limited one.
+            return null === $snap_pct ? null : ( $snap_pct <= 0 ? 'DNP' : ( $snap_pct < 0.2 ? 'LTD' : null ) );
+    }
+    return null;
+}
+
+/** ESPN event id => snap share (0–1) for an NFL player, from the engine's nfl_usage. */
+function statsight_player_snap_shares( string $athlete_id, array $event_ids ): array {
+    global $wpdb;
+    $ids = array_values( array_filter( array_map( 'intval', $event_ids ) ) );
+    if ( ! $ids || ! $athlete_id ) return [];
+    $suppress = $wpdb->suppress_errors( true );
+    $rows     = $wpdb->get_results( $wpdb->prepare(
+        'SELECT game_id, snap_pct FROM ' . statsight_ask_table( 'nfl_usage' ) . ' WHERE player_id = %d AND game_id IN (' . implode( ',', $ids ) . ')',
+        (int) $athlete_id
+    ) );
+    $wpdb->suppress_errors( $suppress );
+    $out = [];
+    foreach ( $rows ?: [] as $r ) {
+        if ( null !== $r->snap_pct ) $out[ (string) $r->game_id ] = (float) $r->snap_pct;
+    }
+    return $out;
+}
+
+/**
+ * How much of a prop's stat a team allows per game this season and where that ranks (1 = allows the fewest), from
+ * the engine's box scores: e.g. pass yards for a QB's or receiver's yardage prop, rebounds for a rebounds prop.
+ * Null when the market has no matching stat, the team isn't found or there's too little data.
+ *
+ * @return array{abbr: string, label: string, rank: int, per_game: float, unit: string, team_count: int}|null
+ */
+function statsight_stat_defense( string $sport, string $market_key, string $opponent ): ?array {
+    global $wpdb;
+    $mk = preg_replace( '/_alternate$/', '', $market_key );
+    if ( str_starts_with( $sport, 'basketball_nba' ) ) {
+        $league = 'nba';
+        $table  = 'player_games';
+        $map    = [
+            'player_points' => [ 'pts', 'pts D', 'pts/g' ], 'player_rebounds' => [ 'reb', 'reb D', 'reb/g' ],
+            'player_assists' => [ 'ast', 'ast D', 'ast/g' ], 'player_threes' => [ 'fg3m', '3PT D', '3PM/g' ],
+            'player_blocks' => [ 'blk', 'blk D', 'blk/g' ], 'player_steals' => [ 'stl', 'stl D', 'stl/g' ],
+            'player_turnovers' => [ 'tov', 'TO D', 'TO/g' ], 'player_blocks_steals' => [ 'blk+stl', 'stocks D', '/g' ],
+            'player_points_rebounds_assists' => [ 'pts+reb+ast', 'PRA D', 'PRA/g' ], 'player_points_rebounds' => [ 'pts+reb', 'P+R D', '/g' ],
+            'player_points_assists' => [ 'pts+ast', 'P+A D', '/g' ], 'player_rebounds_assists' => [ 'reb+ast', 'R+A D', '/g' ],
+            'player_field_goals' => [ 'fgm', 'FG D', 'FGM/g' ], 'player_frees_made' => [ 'ftm', 'FT D', 'FTM/g' ],
+        ];
+    } elseif ( str_starts_with( $sport, 'americanfootball_nfl' ) ) {
+        $league = 'nfl';
+        $table  = 'nfl_player_games';
+        $map    = [
+            'player_pass_yds' => [ 'pass_yds', 'pass D', 'yds/g' ], 'player_pass_tds' => [ 'pass_td', 'pass D', 'pass TD/g' ],
+            'player_pass_completions' => [ 'pass_cmp', 'pass D', 'cmp/g' ], 'player_pass_attempts' => [ 'pass_att', 'pass D', 'att/g' ],
+            'player_pass_longest_completion' => [ 'pass_yds', 'pass D', 'yds/g' ],
+            'player_rush_yds' => [ 'rush_yds', 'run D', 'yds/g' ], 'player_rush_attempts' => [ 'rush_att', 'run D', 'car/g' ],
+            'player_rush_longest' => [ 'rush_yds', 'run D', 'yds/g' ], 'player_rush_tds' => [ 'rush_td', 'run D', 'rush TD/g' ],
+            'player_reception_yds' => [ 'rec_yds', 'pass D', 'yds/g' ], 'player_receptions' => [ 'rec', 'pass D', 'rec/g' ],
+            'player_reception_longest' => [ 'rec_yds', 'pass D', 'yds/g' ], 'player_reception_tds' => [ 'rec_td', 'pass D', 'rec TD/g' ],
+            'player_rush_reception_yds' => [ 'rush_yds+rec_yds', 'D', 'yds/g' ], 'player_pass_rush_yds' => [ 'pass_yds+rush_yds', 'D', 'yds/g' ],
+            'player_anytime_td' => [ 'rush_td+rec_td', 'D', 'TD/g' ], 'player_tds_over' => [ 'rush_td+rec_td', 'D', 'TD/g' ],
+        ];
+    } else {
+        return null;
+    }
+    if ( ! isset( $map[ $mk ] ) || '' === trim( $opponent ) ) return null;
+    [ $expr, $label, $unit ] = $map[ $mk ];
+
+    $ranks = get_transient( "statsight_statdef_{$league}_$mk" );
+    if ( false === $ranks ) {
+        $ranks    = [];
+        $sum      = implode( '+', array_map( fn( $c ) => "COALESCE(pg.$c,0)", explode( '+', $expr ) ) );
+        $games    = statsight_ask_table( 'games' );
+        $suppress = $wpdb->suppress_errors( true );
+        $season   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(season) FROM $games WHERE sport = %s AND season_type = 2", $league ) );
+        $rows     = $season ? $wpdb->get_results( $wpdb->prepare(
+            "SELECT pg.opp_team_id AS team, COUNT(DISTINCT pg.game_id) AS g, SUM($sum) AS s
+               FROM " . statsight_ask_table( $table ) . " pg JOIN $games ga ON ga.game_id = pg.game_id
+              WHERE ga.sport = %s AND ga.season = %d AND ga.season_type = 2
+              GROUP BY pg.opp_team_id HAVING g >= 2",
+            $league, $season
+        ) ) : [];
+        $teams = $wpdb->get_results( $wpdb->prepare( 'SELECT team_id, abbr, name, nickname FROM ' . statsight_ask_table( 'teams' ) . ' WHERE sport = %s', $league ) );
+        $wpdb->suppress_errors( $suppress );
+        $info = [];
+        foreach ( $teams ?: [] as $t ) $info[ (int) $t->team_id ] = $t;
+        $per = [];
+        foreach ( $rows ?: [] as $r ) {
+            if ( isset( $info[ (int) $r->team ] ) ) $per[ (int) $r->team ] = $r->s / max( 1, $r->g );
+        }
+        asort( $per );
+        $rank = 0;
+        foreach ( $per as $tid => $v ) {
+            $ranks[] = [ 'abbr' => $info[ $tid ]->abbr, 'name' => $info[ $tid ]->name, 'nick' => $info[ $tid ]->nickname,
+                         'rank' => ++$rank, 'per_game' => round( $v, 1 ) ];
+        }
+        set_transient( "statsight_statdef_{$league}_$mk", $ranks, 6 * HOUR_IN_SECONDS );
+    }
+    if ( count( $ranks ) < 10 ) return null;
+
+    // The Odds API's names ("Los Angeles Clippers") don't always match ESPN's ("LA Clippers"); the nickname does.
+    $opp = strtolower( trim( $opponent ) );
+    foreach ( $ranks as $t ) {
+        if ( strtolower( $t['name'] ) === $opp || ( $t['nick'] && str_ends_with( $opp, strtolower( $t['nick'] ) ) ) ) {
+            return [ 'abbr' => $t['abbr'], 'label' => $label, 'rank' => $t['rank'], 'per_game' => $t['per_game'],
+                     'unit' => $unit, 'team_count' => count( $ranks ) ];
+        }
+    }
+    return null;
+}
+
+/**
+ * The Live Tracker's read on a player in a live NBA or NFL game: projection for the market, the game clock and
+ * time left. Shares the tracker's 30-second cache. Null when he isn't in a live tracked game.
+ */
+function statsight_player_live_read( string $sport, string $athlete_id, string $market_key ): ?array {
+    if ( ! function_exists( 'statsight_live_tracker_data' ) ) return null;
+    $short = [ 'basketball_nba' => 'nba', 'americanfootball_nfl' => 'nfl' ][ $sport ] ?? null;
+    if ( ! $short ) return null;
+    $data = statsight_live_tracker_data( $short );
+    $mk   = preg_replace( '/_alternate$/', '', $market_key );
+    foreach ( $data['players'] ?? [] as $p ) {
+        if ( (string) $p['pid'] !== (string) $athlete_id ) continue;
+        $game = current( array_filter( $data['games'] ?? [], fn( $g ) => (string) $g['id'] === (string) $p['game'] ) ) ?: [];
+        $proj = null;
+        foreach ( STATSIGHT_LIVE_SPORTS[ $short ]['markets'] as $key => [ $api ] ) {
+            if ( $api === $mk ) $proj = $p['markets'][ $key ]['proj'] ?? null;
+        }
+        return [
+            'proj'      => null === $proj ? null : round( (float) $proj, 1 ),
+            'done'      => $p['done'] ?? null,                  // share of his night done, for markets the tracker doesn't project
+            'clock'     => $game['clock'] ?? '',
+            'min_left'  => 'nba' === $short ? ( $p['min_left'] ?? null ) : ( $p['game_left'] ?? null ),
+            'usual_min' => $p['usual_min'] ?? null,
+            'out'       => ! empty( $p['out'] ),
+            'flags'     => array_map( fn( $f ) => $f['label'], $p['flags'] ?? [] ),
+        ];
+    }
+    return null;
+}
+
 function statsight_ajax_get_player_stats(): void {
     check_ajax_referer( 'statsight_events', 'nonce' );
     statsight_require_plan( 'pro' );
@@ -4744,6 +4928,8 @@ function statsight_ajax_get_player_stats(): void {
     $player_name = isset( $_GET['player_name'] ) ? sanitize_text_field( wp_unslash( $_GET['player_name'] ) ) : '';
     $event_id    = isset( $_GET['event_id'] )    ? sanitize_text_field( wp_unslash( $_GET['event_id'] ) )    : '';
     $market_key  = isset( $_GET['market_key'] )  ? sanitize_key( $_GET['market_key'] )                      : '';
+    // The opponent's full name, for the stat-specific defense rank in the player modal.
+    $opponent    = isset( $_GET['opponent'] )    ? sanitize_text_field( wp_unslash( $_GET['opponent'] ) )    : '';
 
     if ( empty( $sport ) || empty( $player_name ) ) {
         wp_send_json_error( [ 'message' => 'Missing required parameters.' ], 400 );
@@ -4762,7 +4948,7 @@ function statsight_ajax_get_player_stats(): void {
 
     $columns     = statsight_espn_stat_columns( $sport, $market_key );
     $col_labels  = array_keys( $columns );
-    $cache_key = 'statsight_player_v7_' . md5( $sport . $player_name . $market_key . $event_id );
+    $cache_key = 'statsight_player_v8_' . md5( $sport . $player_name . $market_key . $event_id . '|' . $opponent );
     $cached    = get_transient( $cache_key );
     if ( false !== $cached ) {
         $cached['headshot'] = statsight_local_media( [ $cached['headshot'] ?? '' ], 'headshots' )[0];
@@ -4828,6 +5014,39 @@ function statsight_ajax_get_player_stats(): void {
         wp_send_json_error( [ 'message' => 'Could not fetch player game log.' ], 502 );
     }
 
+    // ── Step 3b: Fetch player position from ESPN athlete profile ───────────
+    // Cached separately by sport + player so it's shared across all market keys.
+    $position_cache_key = 'statsight_player_pos_' . md5( $sport . $player_name );
+    $position           = get_transient( $position_cache_key );
+
+    if ( false === $position ) {
+        $position         = null; // default if fetch fails
+        $athlete_url      = $gamelog_base . '/' . $athlete_id;
+        $athlete_response = wp_remote_get( $athlete_url, [ 'timeout' => 10 ] );
+        if ( ! is_wp_error( $athlete_response ) && wp_remote_retrieve_response_code( $athlete_response ) === 200 ) {
+            $athlete_data = json_decode( wp_remote_retrieve_body( $athlete_response ), true );
+            $position     = $athlete_data['athlete']['position']['abbreviation']
+                ?? $athlete_data['athlete']['position']['displayName']
+                ?? null;
+        }
+        // Cache for 24 hours — position rarely changes
+        set_transient( $position_cache_key, $position ?? '', 6 * HOUR_IN_SECONDS );
+    }
+
+    // Stored as empty string when unknown — normalise back to null
+    if ( $position === '' ) {
+        $position = null;
+    }
+
+    // Limited games (backup snaps, garbage time) are flagged so the modal can leave them out of hit rates and averages.
+    $limit_rule = statsight_limited_rule( $sport, $market_key, $position );
+    $snaps      = [];
+    if ( $limit_rule && 'snaps' === $limit_rule['kind'] ) {
+        $recent_ids = array_column( statsight_player_recent_log( $sport, $player_name ) ?: [], 'event_id' );
+        $snaps      = statsight_player_snap_shares( (string) $athlete_id, array_merge( array_column( $log, 'event_id' ), $recent_ids ) );
+    }
+    $limited = fn( array $g ) => statsight_game_limited( $limit_rule, $g['named'], $snaps[ $g['event_id'] ?? '' ] ?? null );
+
     // Columns are ESPN stat names where labels repeat (football's YDS / TD) and labels elsewhere.
     $cell = fn( array $g, string $key ) => $g['named'][ $key ] ?? $g['stats'][ $key ] ?? '—';
     $avg  = function ( array $games, callable $pick ): ?float {
@@ -4853,6 +5072,9 @@ function statsight_ajax_get_player_stats(): void {
     $averages        = $fmt_avgs( $recent );
     $market_avg        = $avg( $recent, $market_value );
     $market_season_avg = $avg( $log, $market_value );
+    // The same, leaving out limited games.
+    $full_season       = array_filter( $log, fn( $g ) => ! $limited( $g ) );
+    $market_season_full = $avg( $full_season, $market_value );
 
     $gamelog = [];
     foreach ( $recent as $g ) {
@@ -4867,34 +5089,11 @@ function statsight_ajax_get_player_stats(): void {
             'result'   => $g['result'],
             'stats'    => $row_stats,
             'value'    => $market_value( $g ),
+            'limited'  => $limited( $g ),
         ];
     }
 
     $headshot = 'https://a.espncdn.com/i/headshots/' . $path['league'] . '/players/full/' . $athlete_id . '.png';
-
-    // ── Step 4: Fetch player position from ESPN athlete profile ───────────
-    // Cached separately by sport + player so it's shared across all market keys.
-    $position_cache_key = 'statsight_player_pos_' . md5( $sport . $player_name );
-    $position           = get_transient( $position_cache_key );
-
-    if ( false === $position ) {
-        $position         = null; // default if fetch fails
-        $athlete_url      = $gamelog_base . '/' . $athlete_id;
-        $athlete_response = wp_remote_get( $athlete_url, [ 'timeout' => 10 ] );
-        if ( ! is_wp_error( $athlete_response ) && wp_remote_retrieve_response_code( $athlete_response ) === 200 ) {
-            $athlete_data = json_decode( wp_remote_retrieve_body( $athlete_response ), true );
-            $position     = $athlete_data['athlete']['position']['abbreviation']
-                ?? $athlete_data['athlete']['position']['displayName']
-                ?? null;
-        }
-        // Cache for 24 hours — position rarely changes
-        set_transient( $position_cache_key, $position ?? '', 6 * HOUR_IN_SECONDS );
-    }
-
-    // Stored as empty string when unknown — normalise back to null
-    if ( $position === '' ) {
-        $position = null;
-    }
 
     $payload = [
         'player'          => $player_name,
@@ -4911,6 +5110,11 @@ function statsight_ajax_get_player_stats(): void {
         // The market's own number (e.g. PRA, total bases), recent 10 and season.
         'market_avg'        => $market_avg !== null ? round( $market_avg, 1 ) : null,
         'market_season_avg' => $market_season_avg !== null ? round( $market_season_avg, 1 ) : null,
+        'market_season_full' => $market_season_full !== null ? round( $market_season_full, 1 ) : null,
+        'season_full_games'  => count( $full_season ),
+        'limited_rule'       => $limit_rule['text'] ?? null,
+        'stat_defense'       => statsight_stat_defense( $sport, $market_key, $opponent ),
+        'live'               => $live_stats && 'in' === $live_stats['state'] ? statsight_player_live_read( $sport, (string) $athlete_id, $market_key ) : null,
     ];
 
     // Cache for 60 seconds when no live game found (so a game going live is picked
