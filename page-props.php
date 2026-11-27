@@ -814,6 +814,19 @@ function fmtGameWhen(eventId, iso) {
         return two || name.split(' ').slice(-1)[0];
     }
 
+    // The game strip fades at whichever edge has more to scroll to: the right at the start, both in the middle, the
+    // left at the end, none when every game fits. Re-checked on resize and when a hidden sport tab is shown.
+    function stripFades(el) {
+        if (!el) return;
+        const update = () => {
+            el.classList.toggle('fade-l', el.scrollLeft > 2);
+            el.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+        };
+        el.addEventListener('scroll', update, { passive: true });
+        if (window.ResizeObserver) new ResizeObserver(update).observe(el);
+        update();
+    }
+
     function renderEvents(container, sportKey, data) {
         const totalGames = (data.days || []).reduce((n, d) => n + (d.events?.length ?? 0), 0);
         const tabBtn = document.querySelector(`.league-tab-btn[data-tab="${sportKey}"]`);
@@ -859,6 +872,7 @@ function fmtGameWhen(eventId, iso) {
         }).join('');
 
         container.innerHTML = `<div class="game-strip">${chips}</div>`;
+        stripFades(container.querySelector('.game-strip'));
 
         // Attach click + keyboard handlers to each game row
         container.querySelectorAll('.game-row').forEach(function (row) {
