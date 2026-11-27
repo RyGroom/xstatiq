@@ -138,8 +138,9 @@ function statsight_live_foul_trouble( int $fouls, float $frac_left ): bool {
 /**
  * NFL projected finals: tonight's per-game rate (stat / share of the game played) blended with his last-10 average,
  * trusting tonight more as the game goes on (touchdowns: last-10 rate only), times the share left - nudged for game script (a trailing team throws
- * more and runs less, a leading one the reverse) and cut for starters in a blowout. A heuristic with no graded
- * record yet.
+ * more and runs less, a leading one the reverse) and, in a blowout, cut for the leading team's regulars (its
+ * backups gain) and slightly for the trailing team's. A heuristic with no graded record yet: once NFL live
+ * snapshots are logged, fit these the way the NBA minutes multipliers were (statsight_ask_live_projection).
  */
 function statsight_live_nfl_projection( array $now, ?array $usual, float $played, float $left, int $margin, bool $starter ): array {
     $pass  = 1.0;
@@ -156,7 +157,12 @@ function statsight_live_nfl_projection( array $now, ?array $usual, float $played
             [ $pass, $rush ] = [ 0.85, 1.15 ];
         }
     }
-    $sit = $starter && statsight_live_nfl_blowout( $margin, $left ) ? 0.4 : 1.0;
+    // Blowout: the leading team pulls its regulars and its backups take the work (mostly the run game); the trailing
+    // team keeps its regulars in longer to throw (garbage-time passing comes from the pass tilt above).
+    $sit = 1.0;
+    if ( statsight_live_nfl_blowout( $margin, $left ) ) {
+        $sit = $margin > 0 ? ( $starter ? 0.4 : 1.5 ) : ( $starter ? 0.8 : 1.1 );
+    }
     $out = [];
     foreach ( $now as $mk => $v ) {
         $u    = $usual[ $mk ] ?? null;
@@ -474,10 +480,14 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
                       . ' · ~' . round( $min_left ) . ' left';
             $by_now   = fn( $usual ) => ( $usual && ! empty( $l10['minutes'] ) && $p['min'] > 0 ) ? $usual / $l10['minutes'] * $p['min'] : null;
             if ( $trouble ) {
-                $flags[] = [ 'kind' => 'fouls', 'label' => "{$p['pf']} fouls", 'detail' => 'Foul trouble: his minutes may be cut.' ];
+                $flags[] = [ 'kind' => 'fouls', 'label' => "{$p['pf']} fouls", 'detail' => $p['starter']
+                    ? 'Foul trouble: starters in this spot have played about 10% fewer of the remaining minutes.'
+                    : 'Foul trouble, though bench players in this spot have kept their usual minutes.' ];
             }
             if ( 'blowout' === $script ) {
-                $flags[] = [ 'kind' => 'blowout', 'label' => 'Blowout', 'detail' => $p['starter'] ? 'Starters usually sit most of the rest.' : 'Bench players usually get extra minutes.' ];
+                $flags[] = [ 'kind' => 'blowout', 'label' => 'Blowout', 'detail' => $p['starter']
+                    ? 'Starters have played about half their usual share of the time left in blowouts.'
+                    : 'Rotation players have played a bit more than usual (about 15%) in blowouts.' ];
             }
             $starter = $p['starter'];
         } else {
@@ -487,7 +497,9 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
             $time    = ! empty( $l10['snap'] ) ? 'Usually plays ' . round( $l10['snap'] * 100 ) . '% of snaps' : 'No snap history';
             $by_now  = fn( $usual ) => $usual ? $usual * $played : null;
             if ( statsight_live_nfl_blowout( $p['margin'], $frac_left ) ) {
-                $flags[] = [ 'kind' => 'blowout', 'label' => 'Blowout', 'detail' => $starter ? 'Starters may come out for the rest.' : 'Backups may get extra snaps.' ];
+                $flags[] = [ 'kind' => 'blowout', 'label' => 'Blowout', 'detail' => $p['margin'] > 0
+                    ? ( $starter ? 'His team is well ahead: regulars usually come out, so expect less from here.' : 'His team is well ahead: backups usually get extra snaps, mostly runs.' )
+                    : ( $starter ? 'His team is well behind: regulars usually stay in and throw, though some come out late.' : 'His team is well behind: a few extra snaps for backups late.' ) ];
             }
         }
 

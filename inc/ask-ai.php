@@ -1129,17 +1129,19 @@ function statsight_ask_live_projection( array $line, array $clock, string $scrip
         ? $usual * $left / $clock['game_minutes']
         : ( $clock['minutes_played'] > 0 ? $played / $clock['minutes_played'] * $left : 0.0 );
     $why      = [ $usual ? "his usual {$usual} min share of the {$left} min left" : "his share of minutes so far tonight (no recent-minutes history)" ];
+    // Minutes multipliers fit on the engine's graded NBA live snapshots (Oct 20 - Nov 26 2026: 202 games, ~30,600
+    // snapshots of players with props): minutes he actually played from that point vs his usual share of the time left.
     $factors  = [
-        'blowout'          => $line['starter'] ? [ 0.45, 'blowout: starters usually sit most of the rest' ] : [ 1.4, 'blowout: bench players get extra run' ],
-        'comfortable lead' => $line['starter'] ? [ 0.85, 'comfortable lead: starters may rest late' ] : [ 1.1, 'comfortable lead: a bit more bench time' ],
-        'close late'       => $line['starter'] ? [ 1.15, 'close late: starters play the closing stretch' ] : [ 0.8, 'close late: rotation shortens' ],
+        'blowout'          => $line['starter'] ? [ 0.48, 'blowout: starters usually sit most of the rest' ] : [ 1.15, 'blowout: rotation players get a bit more run' ],
+        'comfortable lead' => $line['starter'] ? [ 1.0, '' ] : [ 1.1, 'comfortable lead: a bit more bench time' ],
+        'close late'       => $line['starter'] ? [ 1.3, 'close late: starters play the closing stretch' ] : [ 1.15, 'close late: key reserves stay on the floor' ],
     ];
-    if ( isset( $factors[ $script ] ) ) {
+    if ( isset( $factors[ $script ] ) && $factors[ $script ][1] ) {
         $expected *= $factors[ $script ][0];
         $why[]     = $factors[ $script ][1];
     }
-    if ( $foul_trouble ) {
-        $expected *= 0.8;
+    if ( $foul_trouble && $line['starter'] ) {              // measured: starters in foul trouble lose ~10%, bench players ~nothing
+        $expected *= 0.9;
         $why[]     = 'foul trouble';
     }
     $expected = round( min( $left, max( 0.0, $expected ) ), 1 );
