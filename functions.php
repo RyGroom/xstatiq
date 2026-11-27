@@ -6416,15 +6416,17 @@ function statsight_fetch_and_cache_props( string $sport, string $event_id, array
     }
     unset( $players );
 
-    // Rebuild default_lines: pick the consensus line — the one priced by the most
-    // sportsbooks. Use closest average over odds to -110 as a tiebreaker when book
-    // counts are equal. Lines with implausible odds (worse than ±500) are excluded
+    // Rebuild default_lines: pick the consensus line — the one the most sportsbooks price on BOTH sides (with
+    // alternates merged in, over-only ladder rungs like "40+ yards" can outnumber the real line on over prices
+    // alone, especially live), then the one priced by the most books, with the closest average over odds to -110
+    // as the tiebreaker. Markets with no unders anywhere (anytime TD, scorers) fall through to the over count. Lines with implausible odds (worse than ±500) are excluded
     // from the primary selection so an outlier line at +2000 can't win on count alone.
     // Fall back to the best single-book line (no odds filter) when coverage is thin.
     $flat_defaults = [];
     foreach ( $props as $market_key => $players ) {
         foreach ( $players as $player => $lines ) {
             $best_line          = null;
+            $best_both          = 0;
             $best_book_count    = 0;
             $best_distance      = PHP_FLOAT_MAX;
             $best_line_1bk      = null;
@@ -6433,11 +6435,13 @@ function statsight_fetch_and_cache_props( string $sport, string $event_id, array
             foreach ( $lines as $line_key => $book_data ) {
                 if ( $line_key === 'yn' ) continue;
 
-                // Collect all over odds posted for this line across books.
+                // Collect all over odds posted for this line across books, and count the books pricing both sides.
                 $over_prices = [];
+                $both        = 0;
                 foreach ( $book_data as $bk => $sides ) {
                     if ( isset( $sides['over'] ) && $sides['over'] !== null ) {
                         $over_prices[] = (int) $sides['over'];
+                        $both         += isset( $sides['under'] ) && $sides['under'] !== null ? 1 : 0;
                     }
                 }
 
@@ -6460,12 +6464,14 @@ function statsight_fetch_and_cache_props( string $sport, string $event_id, array
                 // goal scorer / anytime TD props which legitimately have long odds.
                 if ( $line_key !== '0.5' && ( $avg_over < -500 || $avg_over > 500 ) ) continue;
 
-                // Primary signal: most books pricing this line.
+                // Primary signal: most books pricing both sides; then most books pricing this line.
                 // Tiebreaker: average over odds closest to -110 (most balanced).
                 if (
-                    $book_count > $best_book_count ||
-                    ( $book_count === $best_book_count && $distance < $best_distance )
+                    $both > $best_both ||
+                    ( $both === $best_both && $book_count > $best_book_count ) ||
+                    ( $both === $best_both && $book_count === $best_book_count && $distance < $best_distance )
                 ) {
+                    $best_both       = $both;
                     $best_book_count = $book_count;
                     $best_distance   = $distance;
                     $best_line       = $line_key;

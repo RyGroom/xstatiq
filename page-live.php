@@ -197,8 +197,12 @@ var statsightLive = { url: <?php echo wp_json_encode( admin_url( 'admin-ajax.php
         seen[key] = m.now;
         const pinned = pins.has(pinKey(p));
         const initials = p.name.split(' ').map(w => w[0]).slice(0, 2).join('');
-        const odds = m.line && m.line.over
-            ? (m.link ? `<a class="lvt-odds" href="${esc(m.link)}">O ${esc(m.line.over)} ›</a>` : `<span class="lvt-odds">O ${esc(m.line.over)}</span>`) : '';
+        // best over and under at the live line (either can be missing: books often post over-only lines in-game);
+        // the side the card is tracking is highlighted, both link to the same Props row
+        const side = (label, price, on) => !price ? '' : m.link
+            ? `<a class="lvt-odds${on ? ' is-on' : ''}" href="${esc(m.link)}">${label} ${esc(price)} ›</a>`
+            : `<span class="lvt-odds${on ? ' is-on' : ''}">${label} ${esc(price)}</span>`;
+        const odds = m.line ? `<span class="lvt-odds-pair">${side('O', m.line.over, k === 'over')}${side('U', m.line.under, k === 'under')}</span>` : '';
         return `<article class="lvt-card lvt-card--${k}">
             <div class="lvt-band">
                 <div class="lvt-shot">${p.headshot ? `<img src="${esc(p.headshot)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(initials)}</span></div>

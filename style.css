@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.60
+Version: 9.61
 Text Domain: statsight
 */
 
@@ -10741,6 +10741,12 @@ ul.products li.product .button:hover {
 .lvt-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #8b9099; }
 .lvt-odds { font-weight: 600; padding: 5px 10px; border-radius: 6px; background: #4c8dff14; border: 1px solid #4c8dff33; color: #4c8dff; text-decoration: none; }
 a.lvt-odds:hover { color: #7aaaff; }
+.lvt-odds-pair { display: flex; gap: 6px; flex-shrink: 0; }
+.lvt-odds { white-space: nowrap; background: transparent; border-color: #1f232b; color: #8b9099; }
+.lvt-odds.is-on { background: #4c8dff14; border-color: #4c8dff55; color: #4c8dff; }
+.lvt-card--over .lvt-odds.is-on { background: #22c55e14; border-color: #22c55e55; color: #4ade80; }
+.lvt-card--under .lvt-odds.is-on { background: #f8717114; border-color: #f8717155; color: #f87171; }
+a.lvt-odds:hover { color: #e8eaed; border-color: #3a3f49; }
 
 @media (max-width: 640px) {
     .lvt { padding: 16px 16px 40px; gap: 18px; }
