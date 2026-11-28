@@ -384,23 +384,12 @@ function fmtGameWhen(eventId, iso) {
 </div>
 
 <!-- ── Odds History Modal ─────────────────────────────────────────────── -->
-<div id="odds-history-modal" class="odds-modal" role="dialog" aria-modal="true" aria-labelledby="odds-modal-title" hidden>
-    <div class="odds-modal__backdrop"></div>
-    <div class="odds-modal__dialog">
-        <div class="odds-modal__header">
-            <h2 class="odds-modal__title" id="odds-modal-title"></h2>
-            <button class="odds-modal__close" aria-label="Close">&times;</button>
-        </div>
-        <div class="odds-modal__body">
-            <div id="odds-prop-score" hidden></div>
-            <div class="odds-ev-bar" id="odds-ev-bar" hidden></div>
-            <div class="odds-chart-toggle" id="odds-chart-toggle" hidden>
-                <button class="odds-chart-toggle__btn odds-chart-toggle__btn--active" data-side="over">Over</button>
-                <button class="odds-chart-toggle__btn" data-side="under">Under</button>
-            </div>
-            <canvas id="odds-history-chart"></canvas>
-            <p class="odds-modal__empty" hidden></p>
-        </div>
+<div id="odds-history-modal" class="odds-modal ppx-modal" role="dialog" aria-modal="true" aria-labelledby="odds-modal-title" hidden>
+    <div class="odds-modal__backdrop ppx__backdrop"></div>
+    <div class="ppx">
+        <div class="ppx-head" id="ppx-head"></div>
+        <div class="ppx-body" id="ppx-body"></div>
+        <div class="ppx-foot" id="ppx-foot"></div>
     </div>
 </div>
 
@@ -6048,291 +6037,6 @@ function fmtGameWhen(eventId, iso) {
         }
     });
 
-    // ── Odds History Modal ─────────────────────────────────────────────────
-
-    let oddsChartInstance = null;
-
-    const oddsModal          = document.getElementById('odds-history-modal');
-    const oddsModalTitle     = document.getElementById('odds-modal-title');
-    const oddsModalEmpty     = oddsModal.querySelector('.odds-modal__empty');
-    const oddsPropScoreEl    = document.getElementById('odds-prop-score');
-
-    // Context for the currently open odds modal — used by prop score and line updates.
-    let oddsPropScoreCtx = null;
-
-    const oddsChartCanvas = document.getElementById('odds-history-chart');
-
-    const oddsEvBar = document.getElementById('odds-ev-bar');
-
-    function openOddsModal(title, snapshots, currentOdds, marketKey = '', lineVal = '') {
-        oddsModalTitle.textContent = title;
-
-        // ── Payout calculator ─────────────────────────────────────────────────
-        if (currentOdds !== null && !isNaN(currentOdds)) {
-            const calcPayout = (stake) => {
-                const s = parseFloat(stake) || 0;
-                const win = currentOdds >= 0
-                    ? s * currentOdds / 100
-                    : s * 100 / Math.abs(currentOdds);
-                return { win: win.toFixed(2), total: (s + win).toFixed(2) };
-            };
-
-            const { win, total } = calcPayout(100);
-            oddsEvBar.hidden = false;
-            oddsEvBar.innerHTML = `
-                <div class="odds-ev-bar__item">
-                    <span class="odds-ev-bar__label">Stake</span>
-                    <div class="odds-ev-bar__stake-wrap">
-                        <span class="odds-ev-bar__stake-prefix">$</span>
-                        <div class="num-stepper">
-                            <button class="num-stepper__btn" type="button" data-step="-10" aria-label="Decrease stake">&#x2212;</button>
-                            <input class="odds-ev-bar__stake-input" id="odds-payout-stake" type="number" min="1" value="100">
-                            <button class="num-stepper__btn" type="button" data-step="10" aria-label="Increase stake">&#x2B;</button>
-                        </div>
-                    </div>
-                </div>
-                <div class="odds-ev-bar__item">
-                    <span class="odds-ev-bar__label">You win</span>
-                    <span class="odds-ev-bar__val odds-ev-bar__val--win" id="odds-payout-win">$${win}</span>
-                </div>
-                <div class="odds-ev-bar__item">
-                    <span class="odds-ev-bar__label">Total payout</span>
-                    <span class="odds-ev-bar__val" id="odds-payout-total">$${total}</span>
-                </div>`;
-
-            // Wire up the stake input to recalculate live
-            const stakeInput = oddsEvBar.querySelector('#odds-payout-stake');
-            stakeInput.addEventListener('input', function () {
-                const { win: w, total: t } = calcPayout(this.value);
-                document.getElementById('odds-payout-win').textContent   = '$' + w;
-                document.getElementById('odds-payout-total').textContent = '$' + t;
-            });
-
-            // Custom stepper buttons for stake
-            oddsEvBar.querySelectorAll('.num-stepper__btn').forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    const step = parseFloat(this.dataset.step);
-                    const val  = Math.max(1, (parseFloat(stakeInput.value) || 0) + step);
-                    stakeInput.value = val;
-                    stakeInput.dispatchEvent(new Event('input'));
-                });
-            });
-        } else {
-            oddsEvBar.hidden = true;
-        }
-
-        // Hide toggle immediately — re-shown below only if data warrants it
-        document.getElementById('odds-chart-toggle').hidden = true;
-
-        // Destroy previous chart instance if one exists
-        if (oddsChartInstance) {
-            oddsChartInstance.destroy();
-            oddsChartInstance = null;
-        }
-
-        const deduped = snapshots || [];
-
-        oddsModalEmpty.classList.remove('odds-modal__empty--loading');
-        if (deduped.length < 2) {
-            oddsChartCanvas.hidden = true;
-            oddsModalEmpty.textContent = snapshots === null ? '' : 'Not enough history to display a chart.';
-            oddsModalEmpty.hidden  = snapshots === null;
-        } else {
-            oddsChartCanvas.hidden = false;
-            oddsModalEmpty.hidden  = true;
-
-            // Build labels — if all timestamps are identical fall back to sequential index
-            const timestamps = deduped.map(s => s.recorded_at);
-            const allSame    = timestamps.every(t => t === timestamps[0]);
-
-            const labels     = deduped.map(function (s, i) {
-                if (allSame) return `#${i + 1}`;
-                const d = new Date(s.recorded_at.replace(' ', 'T') + 'Z');
-                return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-            });
-            const overPoints  = deduped.map(s => s.over);
-            const underPoints = deduped.map(s => s.under ?? null);
-            const hasUnder    = underPoints.some(v => v !== null);
-            const statPoints  = deduped.map(s => s.stat_value ?? null);
-            const hasStats    = statPoints.some(v => v !== null);
-
-            const statAbbr = {
-                player_points:                   'pts',
-                player_rebounds:                 'reb',
-                player_assists:                  'ast',
-                player_turnovers:                'to',
-                player_steals:                   'stl',
-                player_blocks:                   'blk',
-                player_threes:                   '3pm',
-                player_points_rebounds:          'p+r',
-                player_points_assists:           'p+a',
-                player_rebounds_assists:         'r+a',
-                player_points_rebounds_assists:  'p+r+a',
-            };
-            const statLabel = statAbbr[marketKey] ?? 'stat';
-
-            // Over/Under toggle — only show for spread/total markets, not yes/no markets.
-            const chartToggle = document.getElementById('odds-chart-toggle');
-            const isYesNoMarket = YES_NO_MARKETS.has(marketKey) || lineVal === 'yn' || !marketKey;
-            chartToggle.hidden = !hasUnder || isYesNoMarket;
-
-            // Reset toggle to Over state each time the modal opens.
-            chartToggle.querySelectorAll('.odds-chart-toggle__btn').forEach(function (btn) {
-                btn.classList.toggle('odds-chart-toggle__btn--active', btn.dataset.side === 'over');
-            });
-
-            let activeSide = 'over';
-
-            function buildMainDataset(side) {
-                const isOver = side === 'over';
-                return {
-                    label:                isOver ? 'Over' : 'Under',
-                    data:                 isOver ? overPoints : underPoints,
-                    borderColor:          isOver ? '#2e7cf6' : '#f97316',
-                    backgroundColor:      isOver ? 'rgba(46, 124, 246, 0.12)' : 'rgba(249, 115, 22, 0.12)',
-                    pointBackgroundColor: isOver ? '#2e7cf6' : '#f97316',
-                    pointRadius:          4,
-                    pointHoverRadius:     6,
-                    tension:              0.3,
-                    fill:                 true,
-                    spanGaps:             true,
-                    yAxisID:              'y',
-                };
-            }
-
-            const datasets = [buildMainDataset('over')];
-
-            if (hasStats) {
-                datasets.push({
-                    label:                `Live ${statLabel}`,
-                    data:                 statPoints,
-                    borderColor:          '#6b7280',
-                    backgroundColor:      'transparent',
-                    pointBackgroundColor: '#6b7280',
-                    pointBorderColor:     '#6b7280',
-                    pointBorderWidth:     2,
-                    pointRadius:          4,
-                    pointHoverRadius:     6,
-                    tension:              0.3,
-                    fill:                 false,
-                    borderDash:           [5, 4],
-                    spanGaps:             true,
-                    yAxisID:              'yStat',
-                });
-            }
-
-            const scales = {
-                x: {
-                    ticks: { color: 'rgba(240,242,247,0.55)', maxRotation: 45 },
-                    grid:  { color: 'rgba(255,255,255,0.06)' },
-                },
-                y: {
-                    ticks: {
-                        color:    'rgba(240,242,247,0.55)',
-                        stepSize: 5,
-                        callback: v => fmtOdds(v),
-                    },
-                    grid: { color: 'rgba(255,255,255,0.06)' },
-                },
-            };
-
-            if (hasStats) {
-                scales.yStat = {
-                    position: 'right',
-                    ticks: {
-                        color:    '#6b7280',
-                        callback: v => Number.isInteger(v) ? v : null,
-                        stepSize: 1,
-                    },
-                    grid: { drawOnChartArea: false },
-                };
-            }
-
-            oddsChartInstance = new Chart(oddsChartCanvas, {
-                type: 'line',
-                data: { labels, datasets },
-                options: {
-                    responsive:          true,
-                    maintainAspectRatio: true,
-                    animation:           false,
-                    plugins: {
-                        legend: {
-                            display: hasStats,
-                            onClick: function (e, legendItem, legend) {
-                                const chart = legend.chart;
-                                const index = legendItem.datasetIndex;
-                                // Default toggle behaviour
-                                if (chart.isDatasetVisible(index)) {
-                                    chart.hide(index);
-                                    legendItem.hidden = true;
-                                } else {
-                                    chart.show(index);
-                                    legendItem.hidden = false;
-                                }
-                                // Show/hide the yStat axis based on whether the stat dataset is visible
-                                const statDatasetIndex = chart.data.datasets.findIndex(d => d.yAxisID === 'yStat');
-                                if (statDatasetIndex !== -1) {
-                                    const statVisible = chart.isDatasetVisible(statDatasetIndex);
-                                    chart.options.scales.yStat.display = statVisible;
-                                    chart.update();
-                                }
-                            },
-                        },
-                        tooltip: {
-                            callbacks: {
-                                label: function (ctx) {
-                                    if (ctx.dataset.yAxisID === 'yStat') {
-                                        return `${ctx.parsed.y} ${statLabel}`;
-                                    }
-                                    return `${ctx.dataset.label}: ${fmtOdds(ctx.parsed.y)}`;
-                                },
-                            },
-                        },
-                    },
-                    scales,
-                },
-            });
-
-            // Wire up the toggle buttons to swap the main dataset in place.
-            chartToggle.querySelectorAll('.odds-chart-toggle__btn').forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    const side = this.dataset.side;
-                    if (side === activeSide) return;
-                    activeSide = side;
-
-                    chartToggle.querySelectorAll('.odds-chart-toggle__btn').forEach(function (b) {
-                        b.classList.toggle('odds-chart-toggle__btn--active', b.dataset.side === side);
-                    });
-
-                    const updated = buildMainDataset(side);
-                    oddsChartInstance.data.datasets[0].label                = updated.label;
-                    oddsChartInstance.data.datasets[0].data                 = updated.data;
-                    oddsChartInstance.data.datasets[0].borderColor          = updated.borderColor;
-                    oddsChartInstance.data.datasets[0].backgroundColor      = updated.backgroundColor;
-                    oddsChartInstance.data.datasets[0].pointBackgroundColor = updated.pointBackgroundColor;
-                    oddsChartInstance.update();
-                });
-            });
-        }
-
-        oddsModal.hidden = false;
-        document.body.classList.add('odds-modal-open');
-        oddsModal.querySelector('.odds-modal__close').focus();
-    }
-
-    function closeOddsModal() {
-        oddsModal.hidden = true;
-        document.body.classList.remove('odds-modal-open');
-        oddsPropScoreCtx = null;
-    }
-
-    oddsModal.querySelector('.odds-modal__close').addEventListener('click', closeOddsModal);
-    oddsModal.querySelector('.odds-modal__backdrop').addEventListener('click', closeOddsModal);
-
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && !oddsModal.hidden) closeOddsModal();
-    });
-
     // ── Watchlist ──────────────────────────────────────────────────────────
 
     // Map of "player|marketKey|eventId" → watchlist row id, populated on load.
@@ -6613,9 +6317,370 @@ function fmtGameWhen(eventId, iso) {
         }
     });
 
+    // ── Prop modal (click a book's price) ───────────────────────────────────
+
+    const oddsModal  = document.getElementById('odds-history-modal');
+    const ppHead     = document.getElementById('ppx-head');
+    const ppBody     = document.getElementById('ppx-body');
+    const ppFoot     = document.getElementById('ppx-foot');
+    // The open prop: row, book, side, prices, and whatever has loaded (stats, spread, history).
+    let pp = null;
+
+    const ppAttr  = s => escHtml(String(s ?? '')).replace(/"/g, '&quot;');
+    const ppDec   = o => o >= 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o);
+    const ppSg    = (x, d = 1) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
+    const ppNum   = v => (v == null || isNaN(v)) ? '—' : (Math.round(v) === v ? String(v) : v.toFixed(1));
+    const ppClamp = v => Math.min(10, Math.max(0, v));
+    const ppTime  = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+    function ppGetStake() {
+        try { const v = parseFloat(localStorage.getItem('xs_pp_stake')); return v > 0 ? v : 100; } catch (e) { return 100; }
+    }
+    function ppSetStake(v) {
+        try { localStorage.setItem('xs_pp_stake', String(v)); } catch (e) { /* private mode */ }
+    }
+
+    /** Every book's over/under at the row's current line, plus the book list and display names. */
+    function ppLinePrices(row) {
+        const names    = row.closest('.game-detail')?.bookNames || {};
+        const bookName = bk => names[bk] || BOOK_LABELS[bk] || bk;
+        let bkData = {}, bkList = [];
+        if (row.dataset.yn) {
+            try { bkData = JSON.parse(row.dataset.ynOdds || '{}'); } catch (e) { bkData = {}; }
+            bkList = Object.keys(bkData);
+        } else {
+            const src = row.querySelector('.line-stepper') || row.querySelector('td.col-line-stepper[data-lines]');
+            if (src) {
+                let lineMap = {};
+                try { lineMap = JSON.parse(src.dataset.lines || '{}'); bkList = JSON.parse(src.dataset.books || '[]'); } catch (e) { /* keep empty */ }
+                const val = src.querySelector('.line-stepper__val')?.textContent.trim();
+                bkData = lineMap[Object.keys(lineMap).find(k => fmtLine(k) === val) ?? val] || {};
+            }
+        }
+        Object.keys(bkData).forEach(bk => { if (!bkList.includes(bk)) bkList.push(bk); });
+        return { bkData, bkList, bookName };
+    }
+
+    /** No-vig EV% of one book's price on one side (same consensus as calcEV, with this book left out). */
+    function ppEV(bkData, bk, side) {
+        const flip = side === 'under';
+        const get  = o => o ? (flip ? { over: o.under, under: o.over } : o) : null;
+        const mine = get(bkData[bk])?.over;
+        if (mine == null) return null;
+        const median = xs => { const v = [...xs].sort((a, b) => a - b), n = v.length; return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; };
+        const entries = Object.entries(bkData).map(([k, o]) => [k, get(o)]);
+        const margins = entries.filter(([, o]) => o?.over != null && o?.under != null).map(([, o]) => americanToImplied(o.over) + americanToImplied(o.under));
+        const oneSided = margins.length ? median(margins) : ONE_SIDED_MARGIN;
+        const fair = entries.filter(([k, o]) => k !== bk && o?.over != null)
+            .map(([, o]) => americanToImplied(o.over) / (o.under != null ? americanToImplied(o.over) + americanToImplied(o.under) : oneSided));
+        if (!fair.length) return null;
+        return parseFloat(((median(fair) * ppDec(mine) - 1) * 100).toFixed(1));
+    }
+
+    /**
+     * The Prop Score's seven signals for one side, with the same weights and scales as before. Each is 0–10
+     * where higher favours the chosen side; for the under the directional ones are mirrored (10 − over).
+     * A signal with no data stays in the list with value null.
+     */
+    function ppSignals(side) {
+        const over   = side === 'over';
+        const mirror = v => over ? v : 10 - v;
+        const line   = pp.line;
+        const S      = pp.stats;
+        const locked = pp.statsLocked;
+        const none   = locked ? 'Pro' : 'no data yet';
+        const sig    = (k, weight, value, display, tip, pro, con) => ({ k, weight, value, display: value == null ? none : display, tip, pro, con });
+        const out    = [];
+
+        // EV at this price (0.20)
+        const ev = ppEV(pp.bkData, pp.bk, side);
+        out.push({ k: 'EV at this price', weight: 0.20, value: ev == null ? null : ppClamp(5 + ev / 2), display: ev == null ? 'no other books' : ppSg(ev) + '%',
+            tip: 'This price against the no-vig fair price across books', pro: ev != null && `the price is ${ppSg(ev)}% EV`, con: ev != null && `the price is ${ppSg(ev)}% EV` });
+
+        // Hit rate (0.30)
+        const vals = S && line !== null ? (S.gamelog || []).map(gameValue).filter(v => v !== null) : [];
+        const hits = vals.filter(v => over ? v > line : v < line).length;
+        const n    = vals.length;
+        const word = pp.yn ? 'hit' : (over ? 'went over' : 'went under');
+        out.push(sig('Hit rate · L' + (n || 10), 0.30, n ? hits / n * 10 : null, `${hits}/${n} (${Math.round(hits / (n || 1) * 100)}%)`,
+            'Recent games that cleared this line on this side', `${hits} of the last ${n} ${word}`, `only ${hits} of the last ${n} ${word}`));
+
+        // Recent avg (0.25) and season avg (0.10) against the line
+        const avgSig = (k, weight, avg, label, tip) => {
+            const ok = S && line && typeof avg === 'number' && avg > 0;
+            const v  = ok ? mirror(ppClamp(5 + ((avg - line) / line) * 25)) : null;
+            const rel = ok ? (avg > line ? 'above' : avg < line ? 'below' : 'right on') : '';
+            return sig(k, weight, v, ok ? `${ppNum(avg)} vs ${ppNum(line)}` : '', tip,
+                `the ${label} (${ppNum(avg)}) sits ${rel} the line`, `the ${label} (${ppNum(avg)}) sits ${rel} the line`);
+        };
+        out.push(avgSig('Recent avg', 0.25, S?.market_avg, 'recent average', 'Last-10 average against the line'));
+        out.push(avgSig('Season avg', 0.10, S?.market_season_avg, 'season average', 'Season average against the line'));
+
+        // Opponent defense (0.08): the stat-specific rank when there is one, otherwise points allowed.
+        let def = null;
+        if (S?.stat_defense) {
+            const d = S.stat_defense;
+            def = { rank: d.rank, total: d.team_count || 32, k: 'Opp ' + d.label, txt: `${d.abbr} #${d.rank} of ${d.team_count}`, tip: `Opponent's rank by ${d.unit} allowed (#1 allows the fewest)` };
+        } else if (pp.detail?.dataset.defense && pp.opp) {
+            let defense = null;
+            try { defense = JSON.parse(pp.detail.dataset.defense); } catch (e) { defense = null; }
+            const norm = t => t.toLowerCase().replace('los angeles', 'la').replace('new york', 'ny').replace('golden state', 'gs');
+            const key  = defense && Object.keys(defense).find(k => { const a = norm(k), b = norm(pp.opp); return a === b || a.includes(b) || b.includes(a); });
+            if (key && defense[key]?.pts_rank != null) {
+                const d = defense[key];
+                def = { rank: d.pts_rank, total: d.team_count ?? 30, k: 'Opp defense', txt: `#${d.pts_rank} of ${d.team_count ?? 30} pts`, tip: 'Opponent rank by points allowed (#1 allows the fewest)' };
+            }
+        }
+        const defV = def ? mirror(ppClamp(((def.rank - 1) / (def.total - 1)) * 10)) : null;
+        out.push({ k: def?.k || 'Opp defense', weight: 0.08, value: defV, display: def ? def.txt : 'no data yet', tip: def?.tip || "Opponent's defensive rank",
+            pro: def && `the matchup suits the ${side} (opp #${def.rank})`, con: def && `the matchup works against it (opp #${def.rank})` });
+
+        // Rest days (0.04)
+        let rest = null;
+        if (pp.detail && pp.teamSide && !pp.sport.startsWith('soccer_')) {
+            const raw = pp.teamSide === 'home' ? pp.detail.dataset.restHome : pp.detail.dataset.restAway;
+            try { rest = raw ? JSON.parse(raw) : null; } catch (e) { rest = null; }
+        }
+        const days = rest && rest.days_rest !== null && rest.days_rest !== undefined ? rest.days_rest : null;
+        const restV = days === null ? null : mirror(days <= 1 ? 2 : days === 2 ? 5 : days === 3 ? 7 : 8);
+        out.push({ k: 'Rest days', weight: 0.04, value: restV, display: days === null ? 'no data yet' : days <= 1 ? 'Back-to-back' : `${days} days rest`,
+            tip: 'Back-to-backs suppress output; extra rest helps a little', pro: days !== null && (days <= 1 ? 'a back-to-back' : `${days} days of rest`), con: days !== null && (days <= 1 ? "it's a back-to-back" : `${days} days of rest`) });
+
+        // Game spread (0.03)
+        const sp = pp.spread ? Math.abs(parseFloat(pp.spread.spread)) : NaN;
+        const spV = isNaN(sp) ? null : mirror(Math.min(10, Math.max(2, 7 - (sp / 10) * 4)));
+        out.push({ k: 'Game spread', weight: 0.03, value: spV,
+            display: isNaN(sp) ? (pp.spreadDone ? 'no data yet' : '…') : pp.spread.spread_favorite ? `${shortTeam(pp.spread.spread_favorite, pp.sport)} −${sp.toFixed(1)}` : `${sp.toFixed(1)} pts`,
+            tip: 'Expected game script: close games keep starters in, blowouts cut minutes', pro: !isNaN(sp) && (sp <= 6 ? 'a close game is expected' : 'a lopsided game is expected'), con: !isNaN(sp) && (sp > 6 ? 'there is blowout risk' : 'a close game is expected') });
+
+        return out;
+    }
+
+    function ppSummary(signals, side) {
+        const av = signals.filter(s => s.value != null);
+        if (!av.length) return pp.statsLocked ? 'Player signals (hit rate, averages, matchup) are on the Pro plan.' : 'Not enough data to score this prop yet.';
+        const pull = s => (s.value - 5) * s.weight;
+        const pros = av.filter(s => s.value > 5.5 && s.pro).sort((a, b) => pull(b) - pull(a));
+        const cons = av.filter(s => s.value < 4.5 && s.con).sort((a, b) => pull(a) - pull(b));
+        const cap  = t => t.charAt(0).toUpperCase() + t.slice(1);
+        if (pros.length && cons.length) return `${cap(pros[0].pro)}, but ${cons[0].con}.`;
+        if (pros.length) return `${cap(pros[0].pro)}${pros[1] ? ' and ' + pros[1].pro : ''}.`;
+        if (cons.length) return `${cap(cons[0].con)}${cons[1] ? ', and ' + cons[1].con : ''}.`;
+        return `Nothing stands out either way for the ${pp.yn ? 'yes' : side}.`;
+    }
+
+    /** Step chart of this book's price on one side, x at real time, y on payout (so +/− odds sit on one scale). */
+    function ppChart(side) {
+        if (pp.hist === undefined) return `<div class="ppx-chart__empty">Loading price history…</div>`;
+        if (pp.histLocked) return `<div class="ppx-chart__empty">Price history is available on Pro and Sharp plans.</div>`;
+        const pts = (pp.hist || []).map(s => ({ t: new Date(s.recorded_at.replace(' ', 'T') + 'Z').getTime(), o: s[side] }))
+            .filter(p => p.o != null && !isNaN(p.t));
+        if (!pts.length) return `<div class="ppx-chart__empty">No price history for this line yet.</div>`;
+        const W = 520, H = 70, base = 60;
+        const t0 = pts[0].t, t1 = Math.max(Date.now(), pts[pts.length - 1].t + 1);
+        const ds = pts.map(p => ppDec(p.o));
+        const lo = Math.min(...ds), hi = Math.max(...ds);
+        const pad = Math.max(0.02, (hi - lo) * 0.15);
+        const x = t => (t - t0) / (t1 - t0) * W;
+        const y = d => hi === lo ? 32 : base - 4 - (d - (lo - pad)) / ((hi + pad) - (lo - pad)) * (base - 10);
+        let d = `M0 ${y(ds[0]).toFixed(1)}`;
+        for (let i = 1; i < pts.length; i++) d += ` L${x(pts[i].t).toFixed(1)} ${y(ds[i - 1]).toFixed(1)} L${x(pts[i].t).toFixed(1)} ${y(ds[i]).toFixed(1)}`;
+        d += ` L${W} ${y(ds[ds.length - 1]).toFixed(1)}`;
+        // Ticks at the real times of the changes, thinned so labels don't collide, plus "now" at the right edge.
+        const ticks = [];
+        pts.forEach(p => { const pc = x(p.t) / W * 100; if (pc < 82 && (!ticks.length || pc - ticks[ticks.length - 1].pc >= 18)) ticks.push({ pc, label: ppTime(new Date(p.t)) }); });
+        ticks.push({ pc: 100, label: 'Now' });
+        const tickHtml = ticks.map((t, i) => `<span style="left:${t.pc.toFixed(2)}%;transform:${i === 0 && t.pc < 1 ? 'none' : t.pc >= 100 ? 'translateX(-100%)' : 'translateX(-50%)'}">${escHtml(t.label)}</span>`).join('');
+        return `<svg class="ppx-chart__svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 ${base} L${W} ${base}" stroke="#1f232b" stroke-width="1" vector-effect="non-scaling-stroke"></path>
+                <path d="${d}" fill="none" stroke="#4c8dff" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"></path>
+            </svg>
+            <div class="ppx-chart__ticks">${tickHtml}</div>`;
+    }
+
+    function ppMove(side) {
+        const pts = (pp.hist || []).map(s => s[side]).filter(v => v != null);
+        if (pts.length < 1) return '';
+        const first = pts[0], last = pp.price(side) ?? pts[pts.length - 1];
+        const cls = first === last ? '' : ppDec(last) > ppDec(first) ? ' is-up' : ' is-down';
+        return `<span class="ppx-move${cls}">${escHtml(fmtOdds(first))} → ${escHtml(fmtOdds(last))} since open</span>`;
+    }
+
+    function ppHistLabel() {
+        const first = (pp.hist || [])[0];
+        if (!first) return 'TODAY';
+        const d = new Date(first.recorded_at.replace(' ', 'T') + 'Z');
+        return d.toDateString() === new Date().toDateString() ? 'TODAY' : 'SINCE ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' }).toUpperCase();
+    }
+
+    function ppWatchKey() {
+        const ln = pp.row.querySelector('.line-stepper__val')?.textContent.trim() || '';
+        return watchlistKey(pp.player, pp.marketKey, pp.eventId, ln);
+    }
+
+    function ppDrawHead() {
+        const S = pp.stats;
+        const meta = [pp.team ? shortTeam(pp.team, pp.sport) : '', S?.position || '',
+            pp.opp ? (pp.teamSide === 'away' ? '@ ' : 'vs ') + (S?.stat_defense?.abbr || shortTeam(pp.opp, pp.sport)) : '', fmtGameWhen(pp.eventId)].filter(Boolean);
+        const initials = pp.player.split(/\s+/).filter(w => /^[A-Za-z]/.test(w) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(w)).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+        ppHead.innerHTML = `
+            <div class="ppx-shot"><span>${escHtml(initials)}</span>${S?.headshot ? `<img src="${ppAttr(S.headshot)}" alt="" onerror="this.remove()">` : ''}</div>
+            <div class="ppx-who">
+                <span class="ppx-who__top"><button type="button" class="ppx-name" data-pp="player" id="odds-modal-title">${escHtml(pp.player)}</button><span class="ppx-mkt">${escHtml(pp.label)}${pp.yn ? '' : ` <b>${escHtml(ppNum(pp.line))}</b>`}</span></span>
+                <span class="ppx-meta">${escHtml(meta.join(' · '))}</span>
+            </div>
+            <span class="ppx-book">${escHtml(pp.bookName(pp.bk))}</span>
+            <button type="button" class="ppx-close odds-modal__close" aria-label="Close">&#x2715;</button>`;
+    }
+
+    function ppDraw() {
+        if (!pp) return;
+        const side  = pp.side;
+        const sName = pp.yn ? 'Yes' : side === 'over' ? 'Over' : 'Under';
+        const lineTxt = pp.yn ? '' : ' ' + ppNum(pp.line);
+
+        const sides = (pp.yn ? ['over'] : ['over', 'under']).map(s => {
+            const pr = pp.price(s);
+            const on = s === side;
+            return `<button type="button" class="ppx-side${on ? ' is-on' : ''}" data-pp="side" data-side="${s}" aria-pressed="${on}"${pr == null ? ' disabled' : ''}>
+                <span>${pp.yn ? 'Yes' : s === 'over' ? 'Over' : 'Under'}${escHtml(lineTxt)}</span><b>${pr == null ? '—' : escHtml(fmtOdds(pr))}</b></button>`;
+        }).join('');
+
+        // Prop Score
+        let scoreHtml;
+        if (!pp.statsDone || !pp.spreadDone) {
+            scoreHtml = `<div class="ppx-score is-loading"><span class="ppx-score__k">PROP SCORE</span><span class="ppx-skel"></span></div>`;
+        } else {
+            const signals = ppSignals(side);
+            const av = signals.filter(s => s.value != null);
+            const wsum = av.reduce((a, s) => a + s.weight, 0);
+            const score = wsum ? av.reduce((a, s) => a + s.value * s.weight, 0) / wsum : null;
+            const tone = score == null ? 'none' : score >= 7 ? 'strong' : score >= 5.5 ? 'lean' : 'pass';
+            const tag  = { strong: 'STRONG', lean: 'LEAN', pass: 'PASS', none: '—' }[tone];
+            const rows = signals.map(s => {
+                const v = s.value;
+                const fill = v == null ? 0 : v * 10;
+                const c = v == null ? 'none' : v >= 6 ? 'hi' : v >= 5 ? 'mid' : 'lo';
+                return `<div class="ppx-sig${v == null ? ' is-na' : ''}" title="${ppAttr(s.tip)}">
+                    <span class="ppx-sig__k">${escHtml(s.k)}</span>
+                    <span class="ppx-sig__bar"><i class="is-${c}" style="width:${fill.toFixed(0)}%"></i></span>
+                    <span class="ppx-sig__v">${escHtml(s.display)}</span></div>`;
+            }).join('');
+            scoreHtml = `<div class="ppx-score is-${tone}">
+                <div class="ppx-score__top">
+                    <div class="ppx-score__num"><b>${score == null ? '—' : score.toFixed(1)}</b><small>/10</small></div>
+                    <div class="ppx-score__text">
+                        <span class="ppx-score__row"><span class="ppx-score__k">PROP SCORE</span>${score == null ? '' : `<span class="ppx-score__tag">${tag}</span>`}</span>
+                        <span class="ppx-score__sum">${escHtml(ppSummary(signals, side))}</span>
+                    </div>
+                </div>
+                <div class="ppx-sigs">${rows}</div>
+            </div>`;
+        }
+
+        // Other books on this line and side
+        const cur = pp.price(side);
+        const others = pp.bkList.filter(bk => bk !== pp.bk && pp.bkData[bk]?.[side] != null)
+            .map(bk => ({ bk, o: pp.bkData[bk][side] }))
+            .sort((a, b) => ppDec(b.o) - ppDec(a.o));
+        const best = others[0] && cur != null && ppDec(others[0].o) > ppDec(cur) ? others[0] : null;
+        const chips = others.map(x => {
+            const url = ARB_BOOK_URLS[x.bk];
+            const inner = `<span>${escHtml(pp.bookName(x.bk))}</span><b>${escHtml(fmtOdds(x.o))}</b>`;
+            const cls = 'ppx-chip' + (best && x.bk === best.bk ? ' is-best' : '');
+            return url ? `<a class="${cls}" href="${ppAttr(url)}" target="_blank" rel="noopener sponsored">${inner}</a>` : `<span class="${cls}">${inner}</span>`;
+        }).join('');
+
+        ppBody.innerHTML = `
+            <div class="ppx-sides${pp.yn ? ' is-one' : ''}">${sides}</div>
+            ${scoreHtml}
+            <div class="ppx-chart">
+                <div class="ppx-label"><span>${escHtml(pp.bookName(pp.bk).toUpperCase())} PRICE · ${escHtml(ppHistLabel())}</span>${ppMove(side)}</div>
+                ${ppChart(side)}
+            </div>
+            <div class="ppx-others">
+                <span class="ppx-label"><span>OTHER BOOKS · ${escHtml(sName.toUpperCase() + lineTxt)}</span></span>
+                ${others.length ? `<div class="ppx-chips">${chips}</div>` : '<span class="ppx-none">No other book prices this line.</span>'}
+                ${best ? `<span class="ppx-better">Better price at ${escHtml(pp.bookName(best.bk))} (${escHtml(fmtOdds(best.o))})${ARB_BOOK_URLS[best.bk] ? ' — tap to open' : ''}</span>` : ''}
+            </div>`;
+
+        const url = ARB_BOOK_URLS[pp.bk];
+        const betTxt = cur == null ? '' : `Bet ${sName}${lineTxt} ${fmtOdds(cur)} at ${pp.bookName(pp.bk)}`;
+        const watching = watchlistMap[ppWatchKey()] != null;
+        ppFoot.innerHTML = `
+            <div class="ppx-stake">
+                <div class="ppx-stepper">
+                    <button type="button" data-pp="stake" data-d="-10" aria-label="Decrease stake">&#x2212;</button>
+                    <span>$</span><input type="number" min="0" step="1" inputmode="decimal" value="${ppAttr(pp.stake)}" data-pp="stake-input" aria-label="Stake">
+                    <button type="button" data-pp="stake" data-d="10" aria-label="Increase stake">+</button>
+                </div>
+                <span class="ppx-payout" id="ppx-payout"></span>
+            </div>
+            <div class="ppx-actions">
+                ${cur == null ? '' : url ? `<a class="ppx-bet" href="${ppAttr(url)}" target="_blank" rel="noopener sponsored">${escHtml(betTxt)} &rsaquo;</a>` : `<span class="ppx-bet is-static">${escHtml(betTxt)}</span>`}
+                <button type="button" class="ppx-watch${watching ? ' is-on' : ''}" data-pp="watch">${watching ? '&#x2713; Watching' : '+ Watchlist'}</button>
+            </div>`;
+        ppPayout();
+    }
+
+    function ppPayout() {
+        const el = document.getElementById('ppx-payout');
+        if (!el || !pp) return;
+        const cur = pp.price(pp.side);
+        if (cur == null) { el.textContent = ''; return; }
+        const win = pp.stake * (ppDec(cur) - 1);
+        el.innerHTML = `to win <b class="is-win">$${win.toFixed(2)}</b> · payout <b>$${(pp.stake + win).toFixed(2)}</b>`;
+    }
+
+    function closeOddsModal() {
+        oddsModal.hidden = true;
+        document.body.classList.remove('odds-modal-open');
+        pp = null;
+    }
+
+    oddsModal.querySelector('.odds-modal__backdrop').addEventListener('click', closeOddsModal);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && !oddsModal.hidden) closeOddsModal();
+    });
+
+    oddsModal.addEventListener('click', function (e) {
+        if (!pp) return;
+        const t = e.target.closest('[data-pp], .ppx-close');
+        if (!t) return;
+        if (t.classList.contains('ppx-close')) { closeOddsModal(); return; }
+        const act = t.dataset.pp;
+        if (act === 'side') {
+            if (t.dataset.side !== pp.side) { pp.side = t.dataset.side; ppDraw(); }
+        } else if (act === 'stake') {
+            pp.stake = Math.max(0, (pp.stake || 0) + parseFloat(t.dataset.d));
+            ppSetStake(pp.stake);
+            const inp = ppFoot.querySelector('[data-pp="stake-input"]');
+            if (inp) inp.value = pp.stake;
+            ppPayout();
+        } else if (act === 'player') {
+            const row = pp.row;
+            closeOddsModal();
+            row.querySelector('.col-player')?.click();
+        } else if (act === 'watch') {
+            // The row's own watch button saves it, so the table, consensus and watchlist page stay in step.
+            if (statsightAjax.plan !== 'sharp') { window.location.href = statsightAjax.homeUrl; return; }
+            const btn = pp.row.querySelector('.track-bet-btn');
+            if (!btn) return;
+            btn.click();
+            ppDraw();
+        }
+    });
+
+    oddsModal.addEventListener('input', function (e) {
+        if (!pp || e.target.dataset.pp !== 'stake-input') return;
+        pp.stake = Math.max(0, parseFloat(e.target.value) || 0);
+        ppSetStake(pp.stake);
+        ppPayout();
+    });
+
     // Delegated click on odds cells
     document.addEventListener('click', function (e) {
-        // Don't trigger history modal when the breakdown button inside the cell was clicked
+        // Don't trigger the modal when the breakdown button inside the cell was clicked
         if (e.target.closest('.combo-breakdown-btn')) return;
 
         const cell = e.target.closest('.odds-cell:not(.odds-na)');
@@ -6627,261 +6692,93 @@ function fmtGameWhen(eventId, iso) {
         const player    = row?.dataset.player   || null;
         const bk        = cell.dataset.bk       || null;
         const sport     = row?.closest('[data-sport-key]')?.dataset.sportKey || '';
-
         if (!eventId || !marketKey || !player || !bk) return;
 
         const stepper = row.querySelector('.line-stepper__val');
         // Yes/No markets have no stepper — their history is keyed under 'yn'
         const lineVal = stepper ? stepper.textContent.trim() : 'yn';
+        const detail  = row.closest('.game-detail');
+        const teamSide = detail ? rowTeamSide(row) : null;
+        const home = detail?.dataset.home || '', away = detail?.dataset.away || '';
+        const base = marketKey.replace(/_alternate$/, '');
+        const { bkData, bkList, bookName } = ppLinePrices(row);
+        // Yes/no: scorer-type markets, or any line no book prices the under for (anytime TD's 0.5).
+        const yn = lineVal === 'yn' || !!row.dataset.yn || YES_NO_MARKETS.has(base)
+            || !Object.values(bkData).some(o => o?.under != null);
 
-        // Build a human-readable title using the column index to find the header
-        const cellIndex = [...cell.parentElement.children].indexOf(cell);
-        const bookName  = cell.closest('table')
-            ?.querySelector(`thead tr th:nth-child(${cellIndex + 1})`)
-            ?.textContent.trim() ?? bk;
-        const linePart = lineVal === 'yn' ? '' : ` ${lineVal}`;
-        const title = `${player} — ${marketKey.replace(/_/g, ' ')}${linePart} — ${bookName}`;
+        pp = {
+            row, cell, eventId, marketKey, player, bk, sport, detail, teamSide, yn, bkData, bkList, bookName,
+            line:  yn ? 0.5 : (parseFloat(lineVal) || rowLine(row)),
+            label: row.dataset.marketLabel || MARKET_LABELS[base] || base.replace(/^player_/, '').replace(/_/g, ' '),
+            team:  teamSide === 'home' ? home : teamSide === 'away' ? away : '',
+            opp:   teamSide === 'home' ? away : teamSide === 'away' ? home : '',
+            side:  cell.dataset.side === 'under' && !yn ? 'under' : 'over',
+            stake: ppGetStake(),
+            stats: null, statsDone: false, statsLocked: false,
+            spread: null, spreadDone: false,
+            hist: undefined, histLocked: false,
+            price: s => bkData[bk]?.[s] ?? null,
+        };
+        const mine = pp;
 
-        // Get the current odds value from the cell's span text
-        const oddsText    = cell.querySelector('span')?.textContent.trim() || '';
-        const currentOdds = parseInt(oddsText.replace('+', ''), 10) || null;
+        ppDrawHead();
+        ppDraw();
+        oddsModal.hidden = false;
+        document.body.classList.add('odds-modal-open');
+        oddsModal.querySelector('.ppx-close').focus();
 
-        const propLineNum   = lineVal === 'yn' ? null : parseFloat(lineVal) || null;
+        const refresh = () => { if (pp === mine) { ppDrawHead(); ppDraw(); } };
+
+        // Player stats (cached per player + market).
         const statsCacheKey = `${player}||${marketKey}`;
-        oddsPropScoreCtx    = { row, marketKey, sport, eventId };
-
-        // Show loading skeleton immediately — score renders once all fetches settle.
-        oddsPropScoreEl.hidden = false;
-        oddsPropScoreEl.innerHTML = `
-            <div class="prop-score prop-score--loading">
-                <div class="prop-score__toggle prop-score__toggle--skeleton">
-                    <span class="prop-score__label">Prop Score</span>
-                    <span class="prop-score__skeleton-bar"></span>
-                </div>
-            </div>`;
-
-        // Fetch player stats if not already cached.
-        const statsPromise = playerStatsCache[statsCacheKey]
-            ? Promise.resolve(playerStatsCache[statsCacheKey])
-            : (function () {
-                const statsParams = new URLSearchParams({
-                    action:      'statsight_get_player_stats',
-                    nonce:       statsightAjax.nonce,
-                    sport:       sport,
-                    player_name: player,
-                    market_key:  marketKey,
-                    event_id:    eventId,
-                });
-                return fetch(statsightAjax.url + '?' + statsParams.toString())
-                    .then(r => r.json())
-                    .then(function (sJson) {
-                        if (!sJson.success || !sJson.data) return null;
-                        playerStatsCache[statsCacheKey] = sJson.data;
-                        if (playerGamelogCache[statsCacheKey] === undefined && sJson.data.gamelog) {
-                            playerGamelogCache[statsCacheKey] = sJson.data.gamelog;
-                        }
-                        return sJson.data;
-                    })
-                    .catch(() => null);
-            }());
-
-        // Fetch game spread.
-        const spreadPromise = (function () {
-            const spreadParams = new URLSearchParams({
-                action:   'statsight_get_game_spread',
-                nonce:    statsightAjax.nonce,
-                sport:    sport,
-                event_id: eventId,
-            });
-            return fetch(statsightAjax.url + '?' + spreadParams.toString())
-                .then(r => r.json())
-                .then(j => (j.success && j.data?.spread != null) ? j.data : null)
-                .catch(() => null);
-        }());
-
-        // Render once both settle.
-        Promise.all([statsPromise, spreadPromise]).then(function ([statsData, spreadData]) {
-            if (oddsModal.hidden || oddsPropScoreCtx?.row !== row) return;
-            oddsPropScoreEl.innerHTML = '';
-
-            const signals = [];
-            const detail   = row?.closest('.game-detail');
-            // ── Signal 1: EV% (0.20) ────────────────────────────────────────────
-            // Market-implied edge over the book's no-vig line.
-            if (row) {
-                const evCell = row.querySelector('.col-ev');
-                const evRaw  = evCell ? parseFloat(evCell.textContent) : NaN;
-                if (!isNaN(evRaw)) {
-                    signals.push({
-                        label:   'EV%',
-                        weight:  0.20,
-                        value:   Math.min(10, Math.max(0, 5 + evRaw / 2)),
-                        display: `${evRaw > 0 ? '+' : ''}${evRaw.toFixed(1)}%`,
-                    });
+        const cachedStats = playerStatsCache[statsCacheKey];
+        (cachedStats && cachedStats.stat_defense !== undefined ? Promise.resolve({ success: true, data: cachedStats })
+            : fetch(statsightAjax.url + '?' + new URLSearchParams({
+                action: 'statsight_get_player_stats', nonce: statsightAjax.nonce, sport, player_name: player,
+                market_key: marketKey, event_id: eventId, opponent: pp.opp || '',
+            })).then(r => r.json()))
+            .then(function (j) {
+                if (j?.success && j.data) {
+                    playerStatsCache[statsCacheKey] = j.data;
+                    if (playerGamelogCache[statsCacheKey] === undefined && j.data.gamelog) playerGamelogCache[statsCacheKey] = j.data.gamelog;
+                    mine.stats = j.data.mma ? null : j.data;
+                } else if (j?.data?.plan_required) {
+                    mine.statsLocked = true;
                 }
-            }
+            })
+            .catch(() => null)
+            .finally(() => { mine.statsDone = true; refresh(); });
 
-            // ── Signals 2–4: player performance signals ──────────────────────────
-            if (statsData && propLineNum !== null) {
-                const { gamelog, market_avg, market_season_avg } = statsData;
-                const vals = (gamelog || []).map(gameValue).filter(v => v !== null);
+        // Game spread.
+        fetch(statsightAjax.url + '?' + new URLSearchParams({ action: 'statsight_get_game_spread', nonce: statsightAjax.nonce, sport, event_id: eventId }))
+            .then(r => r.json())
+            .then(j => { mine.spread = (j.success && j.data?.spread != null) ? j.data : null; })
+            .catch(() => null)
+            .finally(() => { mine.spreadDone = true; refresh(); });
 
-                // Signal 2: Hit Rate (0.30) — how often the player cleared this exact line historically
-                if (vals.length > 0) {
-                    const hits = vals.filter(v => v > propLineNum).length;
-                    const pct  = Math.round((hits / vals.length) * 100);
-                    signals.push({
-                        label:   'Hit Rate',
-                        weight:  0.30,
-                        value:   pct / 10,
-                        display: `${pct}% (${hits}/${vals.length} games)`,
-                    });
-                }
-
-                // Signal 3: Recent Avg (0.25) — last N games trend vs the line
-                if (typeof market_avg === 'number') {
-                    const recentAvg = market_avg;
-                    if (recentAvg > 0) {
-                        signals.push({
-                            label:   'Recent Avg',
-                            weight:  0.25,
-                            value:   Math.min(10, Math.max(0, 5 + ((recentAvg - propLineNum) / propLineNum) * 25)),
-                            display: `${recentAvg.toFixed(1)} vs ${propLineNum} line`,
-                        });
-                    }
-                }
-
-                // Signal 4: Season Avg (0.10) — full-season baseline, lower weight mid-season dilution
-                if (typeof market_season_avg === 'number') {
-                    const seasonAvg = market_season_avg;
-                    if (seasonAvg > 0) {
-                        signals.push({
-                            label:   'Season Avg',
-                            weight:  0.10,
-                            value:   Math.min(10, Math.max(0, 5 + ((seasonAvg - propLineNum) / propLineNum) * 25)),
-                            display: `${seasonAvg.toFixed(1)} vs ${propLineNum} line`,
-                        });
-                    }
-                }
-            }
-
-            // ── Signal 5: Defensive Rank (0.08) ─────────────────────────────────
-            // Opponent's defensive rank for pts allowed (lower rank = tougher D).
-            if (row && detail) {
-                const defenseRaw = detail.dataset.defense || '';
-                const defense    = defenseRaw ? (() => { try { return JSON.parse(defenseRaw); } catch { return null; } })() : null;
-                if (defense) {
-                    const teamSection  = row.closest('.team-section');
-                    const playerSide   = teamSection?.querySelector('.team-section__header')?.dataset.side || null;
-                    const opponentName = playerSide === 'home' ? (detail.dataset.away || '') : playerSide === 'away' ? (detail.dataset.home || '') : null;
-                    if (opponentName) {
-                        const norm     = n => n.toLowerCase().replace('los angeles','la').replace('new york','ny').replace('golden state','gs');
-                        const matchKey = Object.keys(defense).find(k => { const nk = norm(k); const no = norm(opponentName); return nk === no || nk.includes(no) || no.includes(nk); });
-                        if (matchKey) {
-                            const rank  = defense[matchKey]?.pts_rank;
-                            const total = defense[matchKey]?.team_count ?? 30;
-                            if (rank != null) {
-                                signals.push({
-                                    label:   'Defensive Rank',
-                                    weight:  0.08,
-                                    value:   Math.min(10, Math.max(0, ((rank - 1) / (total - 1)) * 10)),
-                                    display: `Opp ranks #${rank} of ${total} in pts allowed`,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── Signal 6: Rest Days (0.04) ───────────────────────────────────────
-            // Back-to-back games measurably suppress output; extra rest is a mild positive.
-            if (row && detail && !sport.startsWith('soccer_')) {
-                const teamSection  = row.closest('.team-section');
-                const playerSide   = teamSection?.querySelector('.team-section__header')?.dataset.side || null;
-                const restRaw      = playerSide === 'home' ? detail?.dataset.restHome : playerSide === 'away' ? detail?.dataset.restAway : null;
-                if (restRaw) {
-                    const restData = (() => { try { return JSON.parse(restRaw); } catch { return null; } })();
-                    if (restData && restData.days_rest !== null) {
-                        const days = restData.days_rest;
-                        // B2B (1 day) → 2/10, 2 days → 5/10 (neutral), 3 days → 7/10, 4+ days → 8/10
-                        const value   = days <= 1 ? 2 : days === 2 ? 5 : days === 3 ? 7 : 8;
-                        const display = days <= 1 ? 'Back-to-back' : `${days} days rest`;
-                        signals.push({ label: 'Rest Days', weight: 0.04, value, display });
-                    }
-                }
-            }
-
-            // ── Signal 7: Game Spread (0.03) ─────────────────────────────────────
-            // Blowout potential affects pace/garbage time; tight games favor volume.
-            if (spreadData) {
-                const spread = Math.abs(parseFloat(spreadData.spread));
-                if (!isNaN(spread)) {
-                    // Tight game (≤3): high volume, good for props → ~7. Big spread (10+): garbage time risk → ~3.
-                    const value   = Math.min(10, Math.max(2, 7 - (spread / 10) * 4));
-                    const label   = spreadData.spread_favorite ? `${spreadData.spread_favorite} -${spread.toFixed(1)}` : `${spread.toFixed(1)} pt spread`;
-                    signals.push({ label: 'Game Spread', weight: 0.03, value, display: label });
-                }
-            }
-
-            if (signals.length === 0) { oddsPropScoreEl.hidden = true; return; }
-            const block = buildPropScoreBlock(signals, TOTAL_SIGNALS);
-            if (block) oddsPropScoreEl.appendChild(block);
-        });
-
-        // Cache key for this specific combo \u2014 avoids re-fetching on repeated opens.
+        // This book's price history for the line (cached 2 minutes).
         const histCacheKey = `${eventId}|${marketKey}|${player}|${lineVal}|${bk}`;
-        const TWO_MIN = 2 * 60 * 1000;
-        const cachedAt = oddsHistoryCacheTime[histCacheKey] ?? 0;
-        const cacheWarmCombo = oddsHistoryCache[histCacheKey] !== undefined && (Date.now() - cachedAt) < TWO_MIN;
-
-        function renderChartFromHistory(snapshots) {
-            if (!oddsModal.hidden && oddsModalTitle.textContent === title) {
-                openOddsModal(title, snapshots?.length >= 2 ? snapshots : null, currentOdds, marketKey, lineVal);
-            }
-        }
-
-        if (cacheWarmCombo) {
-            openOddsModal(title, oddsHistoryCache[histCacheKey]?.length >= 2 ? oddsHistoryCache[histCacheKey] : null, currentOdds, marketKey, lineVal);
+        if (oddsHistoryCache[histCacheKey] !== undefined && Date.now() - (oddsHistoryCacheTime[histCacheKey] ?? 0) < 2 * 60 * 1000) {
+            mine.hist = oddsHistoryCache[histCacheKey];
+            refresh();
         } else {
-            openOddsModal(title, null, currentOdds, marketKey, lineVal);
-            oddsModalEmpty.textContent = 'Loading\u2026';
-            oddsModalEmpty.classList.add('odds-modal__empty--loading');
-            oddsModalEmpty.hidden      = false;
-            oddsChartCanvas.hidden     = true;
-
-            const histParams = new URLSearchParams({
-                action:     'statsight_get_odds_history',
-                nonce:      statsightAjax.nonce,
-                event_id:   eventId,
-                market_key: marketKey,
-                player:     player,
-                line:       lineVal,
-                book_key:   bk,
-                limit:      window.innerWidth < 640 ? 10 : 20,
-            });
-            fetch(statsightAjax.url + '?' + histParams.toString())
+            fetch(statsightAjax.url + '?' + new URLSearchParams({
+                action: 'statsight_get_odds_history', nonce: statsightAjax.nonce, event_id: eventId, market_key: marketKey,
+                player, line: lineVal, book_key: bk, limit: 60,
+            }))
                 .then(r => r.json())
-                .then(function (json) {
-                    oddsModalEmpty.classList.remove('odds-modal__empty--loading');
-                    if (!json.success) {
-                        if (!oddsModal.hidden && oddsModalTitle.textContent === title) {
-                            const isPlanError = json.data?.plan_required;
-                            oddsModalEmpty.textContent = isPlanError
-                                ? 'Odds history is available on Pro and Sharp plans.'
-                                : 'Not enough history to display a chart.';
-                        }
-                        return;
+                .then(function (j) {
+                    if (j.success) {
+                        oddsHistoryCache[histCacheKey] = j.data;
+                        oddsHistoryCacheTime[histCacheKey] = Date.now();
+                        mine.hist = j.data || [];
+                    } else {
+                        mine.hist = null;
+                        mine.histLocked = !!j.data?.plan_required;
                     }
-                    oddsHistoryCache[histCacheKey]     = json.data;
-                    oddsHistoryCacheTime[histCacheKey] = Date.now();
-                    renderChartFromHistory(json.data);
                 })
-                .catch(() => {
-                    oddsModalEmpty.classList.remove('odds-modal__empty--loading');
-                    if (!oddsModal.hidden && oddsModalTitle.textContent === title) {
-                        oddsModalEmpty.textContent = 'Not enough history to display a chart.';
-                    }
-                });
+                .catch(() => { mine.hist = null; })
+                .finally(refresh);
         }
     });
 

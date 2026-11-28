@@ -7250,7 +7250,7 @@ function statsight_ajax_get_odds_history(): void {
     $player     = isset( $_GET['player'] )      ? sanitize_text_field( $_GET['player'] )     : '';
     $line       = isset( $_GET['line'] )        ? sanitize_text_field( $_GET['line'] )       : '';
     $book_key   = isset( $_GET['book_key'] )    ? sanitize_key( $_GET['book_key'] )          : '';
-    $limit      = isset( $_GET['limit'] )       ? min( 20, max( 1, (int) $_GET['limit'] ) )  : 20;
+    $limit      = isset( $_GET['limit'] )       ? min( 60, max( 1, (int) $_GET['limit'] ) )  : 20;
 
     if ( empty( $event_id ) || empty( $market_key ) || empty( $player ) || empty( $book_key ) ) {
         wp_send_json_error( [ 'message' => 'Missing required parameters.' ], 400 );
