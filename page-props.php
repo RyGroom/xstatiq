@@ -3371,169 +3371,254 @@ function fmtGameWhen(eventId, iso) {
         });
     }
 
-    function renderMarketView(panel, sportKey, marketKey, sortMode) {
+    // ── By Market ─────────────────────────────────────────────────────────
+    // One market across every player on the slate, compared across books. Books that post a different line show
+    // their own line (amber) instead of "—"; best price and EV count only books at the selected line. Rows keep the
+    // hooks the player modal reads (tr[data-player], .col-player, td.col-line-stepper[data-lines] + .line-stepper__val).
+    const MV_PREFS_KEY = 'xs_mv_prefs';
+    const MV = {
+        prefs: (function () {
+            const d = { side: 'over', exact: false, sort: 'line' };
+            try { return Object.assign(d, JSON.parse(localStorage.getItem(MV_PREFS_KEY) || '{}')); } catch (e) { return d; }
+        })(),
+        st: {},   // sportKey => { market, q, adj: { rowKey: line } }
+    };
+    const mvSavePrefs = () => { try { localStorage.setItem(MV_PREFS_KEY, JSON.stringify(MV.prefs)); } catch (e) { /* private mode */ } };
+    const mvDec = o => o > 0 ? 1 + o / 100 : 1 + 100 / -o;
+    const mvIp = o => o < 0 ? -o / (-o + 100) : 100 / (o + 100);
+    const mvAm = o => (o > 0 ? '+' : '') + o;
+    const mvRowKey = r => r.event_id + '|' + r.player;
+    /** Attribute-safe escaping (escHtml leaves double quotes alone). */
+    const mvAttr = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    function mvState(sportKey) {
+        if (!MV.st[sportKey]) {
+            const markets = getMarketsForSport(sportKey);
+            MV.st[sportKey] = { market: (markets.find(m => m.key === 'player_points') || markets[0] || {}).key || '', q: '', adj: {} };
+        }
+        return MV.st[sportKey];
+    }
+
+    function renderMarketView(panel, sportKey) {
         const container = panel.querySelector('.panel-market-view');
         if (!container) return;
-
-        container.innerHTML = '<div class="empty-state empty-state--loading"><p class="empty-state__title">Loading&hellip;</p></div>';
-
-        const cacheKey = `${sportKey}||${marketKey}`;
-
-        const doRender = (rows) => {
-            if (!rows || rows.length === 0) {
-                container.innerHTML = '<div class="empty-state"><p class="empty-state__title">No props available for this market today.</p></div>';
-                return;
-            }
-
-            // Filter out props from games that have already ended.
-            rows = rows.filter(r => !isEventEnded(sportKey, r.event_id));
-
-            if (rows.length === 0) {
-                container.innerHTML = '<div class="empty-state"><p class="empty-state__title">No props available for this market today.</p></div>';
-                return;
-            }
-
-            // Collect books present across all rows, filtered by user preference.
-            const bookSet = new Map();
-            rows.forEach(r => Object.entries(r.books).forEach(([k, v]) => bookSet.set(k, v)));
-            const activeBooks = statsightAjax.activeBooks;
-            const allMarketBookKeys = [...bookSet.keys()];
-            const filteredMarketBookKeys = activeBooks
-                ? allMarketBookKeys.filter(bk => activeBooks.includes(bk))
-                : allMarketBookKeys;
-            const bookKeys   = filteredMarketBookKeys.length > 0 ? filteredMarketBookKeys : allMarketBookKeys;
-            const bookLabels = bookKeys.map(bk => bookSet.get(bk));
-
-            const headerCells = bookLabels.map(b => `<th class="odds-col">${escHtml(b)}</th>`).join('');
-
-            const sorted = sortMarketRows(rows, sortMode);
-
-            // Hide the Line column for markets that have no meaningful numeric threshold.
-            const allYN = YES_NO_MARKETS.has(marketKey);
-
-            const tableRows = sorted.map(function (row) {
-                const isYN      = row.line === 'yn';
-                const lineLabel = isYN ? 'Yes/No' : row.line;
-                const linesAttr = JSON.stringify(row.lines).replace(/"/g, '&quot;');
-                const booksAttr = JSON.stringify(bookKeys).replace(/"/g, '&quot;');
-                const isFree    = statsightAjax.plan === 'free';
-
-                // For yn markets the cell is always hidden visually but must stay in the
-                // DOM with data-lines/data-books so refreshPlayerRow can read odds data.
-                const hiddenClass = allYN ? ' col-line-stepper--hidden' : '';
-                let lineCell;
-                if (isYN) {
-                    lineCell = `<td class="col-line-stepper${hiddenClass}" data-lines="${linesAttr}" data-books="${booksAttr}"><span class="line-stepper__val">yn</span></td>`;
-                } else if (isFree) {
-                    lineCell = `<td class="col-line-stepper${hiddenClass}" data-lines="${linesAttr}" data-books="${booksAttr}"><span class="line-stepper__val">${escHtml(lineLabel)}</span></td>`;
-                } else {
-                    lineCell = `<td class="col-line-stepper${hiddenClass}">
-                           <div class="line-stepper" data-lines="${linesAttr}" data-books="${booksAttr}">
-                               <button class="line-stepper__btn line-stepper__btn--down" aria-label="Lower line">−</button>
-                               <span class="line-stepper__val">${escHtml(lineLabel)}</span>
-                               <button class="line-stepper__btn line-stepper__btn--up" aria-label="Raise line">+</button>
-                           </div>
-                       </td>`;
-                }
-
-                const oddsCells = bookKeys.map(bk => `<td class="odds-cell" data-bk="${escHtml(bk)}">—</td>`).join('');
-
-                return `<tr
-                    data-player="${escHtml(row.player)}"
-                    data-market="${escHtml(row.market_key)}"
-                    data-market-label="${escHtml(row.market_label)}"
-                    data-event-id="${escHtml(row.event_id)}"
-                >
-                    <td class="col-player">${escHtml(row.player)}</td>
-                    <td class="col-matchup"><button class="matchup-link">${escHtml(row.matchup)}</button>${(() => { const w = fmtGameWhen(row.event_id, row.game_time); return w ? `<span class="matchup-when">${escHtml(w)}</span>` : ''; })()}</td>
-                    ${lineCell}
-                    <td class="col-ev" title="Expected Value vs no-vig line">—</td>
-                    ${oddsCells}
-                    <td class="col-track">
-                        <button class="track-bet-btn" data-wkey="${escHtml(row.player)}|${escHtml(row.market_key)}|${escHtml(row.event_id)}" aria-label="Add to watchlist"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
-                        <button class="alert-btn" data-player="${escHtml(row.player)}" data-market="${escHtml(row.market_key)}" data-event-id="${escHtml(row.event_id)}" data-line="${escHtml(row.line)}" aria-label="Set odds alert for ${escHtml(row.player)}"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
-                        <button class="compare-btn" data-player="${escHtml(row.player)}" aria-label="Add ${escHtml(row.player)} to comparison">&#x21C4;</button>
-                    </td>
-                </tr>`;
-            }).join('');
-
-            container.innerHTML = `
-                <div class="props-table-wrap market-view__table-wrap">
-                    <table class="props-table props-table--stepper props-table--market-view">
-                        <thead>
-                            <tr>
-                                <th>Player</th>
-                                <th>Matchup</th>
-                                <th class="${allYN ? 'col-line-stepper--hidden' : ''}">Line</th>
-                                <th class="col-ev-header" title="Expected Value vs no-vig line">EV%</th>
-                                ${headerCells}
-                                <th class="col-track-header"></th>
-                            </tr>
-                        </thead>
-                        <tbody>${tableRows}</tbody>
-                    </table>
-                </div>`;
-
-            // Seed odds cells and EV for every row
-            container.querySelectorAll('tr[data-player]').forEach(refreshPlayerRow);
-
-            // Wire stepper clicks (guard against re-attachment on market switch)
-            if (!container.dataset.stepperBound) {
-                container.addEventListener('click', handleStepperClick);
-                container.dataset.stepperBound = '1';
-            }
-
-            // Sort by EV or best_odds after DOM is populated
-            if (sortMode === 'ev' || sortMode === 'best_odds') {
-                const tbody = container.querySelector('tbody');
-                if (tbody) {
-                    const domRows = [...tbody.querySelectorAll('tr[data-player]')];
-                    domRows.sort(function (a, b) {
-                        if (sortMode === 'ev') {
-                            return (parseFloat(b.querySelector('.col-ev')?.textContent) || -Infinity)
-                                 - (parseFloat(a.querySelector('.col-ev')?.textContent) || -Infinity);
-                        }
-                        // best_odds: highest oddsScore across any book
-                        const bestOdds = (row) => {
-                            let best = -Infinity;
-                            row.querySelectorAll('.odds-cell:not(.odds-na) span').forEach(s => {
-                                const n = parseInt(s.textContent.replace('+',''), 10);
-                                if (!isNaN(n)) best = Math.max(best, oddsScore(n));
-                            });
-                            return best;
-                        };
-                        return bestOdds(b) - bestOdds(a);
-                    });
-                    domRows.forEach(r => tbody.appendChild(r));
-                }
-            }
-        };
-
-        if (marketViewCache[cacheKey]) {
-            doRender(marketViewCache[cacheKey]);
+        const st = mvState(sportKey);
+        mvBind(container, panel, sportKey);
+        if (statsightAjax.plan === 'free') {
+            container.innerHTML = `<div class="mvx"><div class="mvx-empty">By Market compares every player in a market across every book. It's part of Pro. <a href="${escHtml(statsightAjax.homeUrl || '/pricing/')}">See plans ›</a></div></div>`;
             return;
         }
-
-        const params = new URLSearchParams({
-            action:     'statsight_get_market_props',
-            nonce:      statsightAjax.nonce,
-            sport:      sportKey,
-            market_key: marketKey,
+        if (!st.market) { container.innerHTML = '<div class="mvx"><div class="mvx-empty">No player markets for this sport.</div></div>'; return; }
+        const cacheKey = `${sportKey}||${st.market}`;
+        if (marketViewCache[cacheKey]) { mvDraw(panel, sportKey); return; }
+        mvDraw(panel, sportKey, true);
+        const params = new URLSearchParams({ action: 'statsight_get_market_props', nonce: statsightAjax.nonce, sport: sportKey, market_key: st.market });
+        fetch(statsightAjax.url + '?' + params.toString()).then(r => r.json()).then(function (json) {
+            marketViewCache[cacheKey] = json.success ? (json.data || []) : [];
+            if (mvState(sportKey).market === st.market) mvDraw(panel, sportKey);
+        }).catch(function () {
+            container.querySelector('.mvx-tablewrap').innerHTML = '<div class="mvx-empty">Couldn’t load this market. Please try again.</div>';
         });
+    }
 
-        fetch(statsightAjax.url + '?' + params.toString())
-            .then(r => r.json())
-            .then(function (json) {
-                if (json.success) {
-                    marketViewCache[cacheKey] = json.data;
-                    doRender(json.data);
-                } else {
-                    container.innerHTML = `<div class="empty-state"><p class="empty-state__title">Could not load market data.</p></div>`;
-                }
-            })
-            .catch(function () {
-                container.innerHTML = `<div class="empty-state"><p class="empty-state__title">Request failed.</p></div>`;
+    /** Rows for the current market with the selected line, each book's cell, best price and EV. */
+    function mvCompute(sportKey) {
+        const st = mvState(sportKey), side = MV.prefs.side, other = side === 'over' ? 'under' : 'over';
+        const yn = YES_NO_MARKETS.has(st.market);
+        const effSide = yn ? 'over' : side;
+        let rows = (marketViewCache[`${sportKey}||${st.market}`] || []).filter(r => !isEventEnded(sportKey, r.event_id));
+        // Books with at least one price in this market, limited to My Books.
+        const names = {};
+        const priced = new Set();
+        rows.forEach(r => {
+            Object.assign(names, r.books || {});
+            Object.values(r.lines || {}).forEach(bks => Object.entries(bks || {}).forEach(([bk, o]) => { if (o && (o.over != null || o.under != null)) priced.add(bk); }));
+        });
+        let books = [...priced];
+        const active = statsightAjax.activeBooks;
+        if (active) { const f = books.filter(bk => active.includes(bk)); if (f.length) books = f; }
+        books.sort((a, b) => (names[a] || a).localeCompare(names[b] || b));
+        const q = st.q.trim().toLowerCase();
+        const out = rows.filter(r => !q || (r.player + ' ' + r.matchup).toLowerCase().includes(q)).map(r => {
+            const keys = Object.keys(r.lines || {}).filter(k => k !== 'yn').sort((a, b) => parseFloat(a) - parseFloat(b));
+            const cons = String(r.line);
+            let sel = st.adj[mvRowKey(r)] ?? cons;
+            if (!r.lines[sel]) sel = cons;
+            const atLine = r.lines[sel] || {};
+            const cells = books.map(bk => {
+                const v = atLine[bk]?.[effSide];
+                if (v != null) return { bk, odds: +v, line: sel, alt: false };
+                if (MV.prefs.exact || yn) return { bk, odds: null };
+                // The book's nearest line where it prices this side.
+                let best = null;
+                keys.forEach(k => {
+                    const o = r.lines[k]?.[bk]?.[effSide];
+                    if (o == null) return;
+                    const d = Math.abs(parseFloat(k) - parseFloat(sel));
+                    if (!best || d < best.d) best = { d, k, o: +o };
+                });
+                return best ? { bk, odds: best.o, line: best.k, alt: true } : { bk, odds: null };
             });
+            const at = cells.filter(c => c.odds != null && !c.alt);
+            const best = at.reduce((b, c) => (!b || mvDec(c.odds) > mvDec(b.odds) ? c : b), null);
+            // EV against the no-vig price from books quoting both sides at this line.
+            const fair = [];
+            Object.values(atLine).forEach(o => {
+                if (o && o[effSide] != null && o[other] != null) { const a = mvIp(+o[effSide]), b = mvIp(+o[other]); fair.push(a / (a + b)); }
+            });
+            const ev = best && fair.length >= 2 ? (fair.reduce((s, x) => s + x, 0) / fair.length * mvDec(best.odds) - 1) * 100 : null;
+            return { r, keys, cons, sel, cells, best, ev, yn };
+        });
+        const sort = MV.prefs.sort;
+        out.sort(sort === 'player' ? (a, b) => a.r.player.localeCompare(b.r.player)
+            : sort === 'ev' ? (a, b) => (b.ev ?? -999) - (a.ev ?? -999)
+            : yn ? (a, b) => (a.best ? mvIp(a.best.odds) : 0) < (b.best ? mvIp(b.best.odds) : 0) ? 1 : -1
+            : (a, b) => parseFloat(b.sel) - parseFloat(a.sel));
+        return { rows: out, books, names, yn };
+    }
+
+    function mvMatchup(r, sportKey) {
+        const [away, home] = String(r.matchup).split(' @ ');
+        const m = home ? `${shortTeam(away, sportKey)} @ ${shortTeam(home, sportKey)}` : r.matchup;
+        const w = fmtGameWhen(r.event_id, r.game_time);
+        return w ? `${m} · ${w}` : m;
+    }
+
+    function mvDraw(panel, sportKey, loading) {
+        const container = panel.querySelector('.panel-market-view');
+        const st = mvState(sportKey);
+        const markets = getMarketsForSport(sportKey);
+        const label = MARKET_LABELS[st.market] || (markets.find(m => m.key === st.market) || {}).label || st.market;
+        const sportLabel = (document.getElementById('tab-' + sportKey)?.textContent || '').replace(/\d+/g, '').trim();
+        const a = document.activeElement, keep = a && a.classList.contains('mvx-search') && panel.contains(a) ? [a.selectionStart, a.selectionEnd] : null;
+        const D = loading ? null : mvCompute(sportKey);
+        const seg = (cur, act, opts) => `<div class="mvx-seg">${opts.map(([v, l]) => `<button type="button" class="${v === cur ? 'is-on' : ''}" data-mv="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+        const yn = YES_NO_MARKETS.has(st.market);
+        let table;
+        if (loading) table = '<div class="mvx-empty">Loading…</div>';
+        else if (!D.rows.length) table = `<div class="mvx-empty">${st.q ? 'No players match your search.' : 'No props in this market right now.'}</div>`;
+        else {
+            const side = yn ? 'yes' : MV.prefs.side;
+            const head = `<tr><th class="mvx-s mvx-s1">Player</th><th class="mvx-s mvx-s2" title="Consensus line — step to compare alt lines">${yn ? '' : 'Line'}</th>
+                <th class="mvx-s mvx-s3">Best ${side}</th><th class="mvx-s mvx-s4" title="Best price vs. no-vig fair price">EV</th>
+                ${D.books.map(bk => `<th class="mvx-book" title="${escHtml(D.names[bk] || bk)}">${escHtml(D.names[bk] || bk)}</th>`).join('')}</tr>`;
+            const body = D.rows.map(x => {
+                const r = x.r, lineTxt = yn ? 'yn' : fmtLine(x.sel);
+                const off = !yn && x.sel !== x.cons;
+                const linesAttr = mvAttr(JSON.stringify(r.lines));
+                const booksAttr = mvAttr(JSON.stringify(D.books));
+                const wkey = watchlistKey(r.player, r.market_key, r.event_id, lineTxt);
+                const saved = watchlistMap[wkey] != null;
+                const lineCell = yn
+                    ? `<td class="mvx-s mvx-s2 col-line-stepper" data-lines="${linesAttr}" data-books="${booksAttr}"><span class="line-stepper__val" hidden>yn</span></td>`
+                    : `<td class="mvx-s mvx-s2 col-line-stepper" data-lines="${linesAttr}" data-books="${booksAttr}"><span class="mvx-step">
+                        <button type="button" data-mv="step" data-d="-1" aria-label="Lower line"${x.keys.indexOf(x.sel) <= 0 ? ' disabled' : ''}>−</button>
+                        <span class="line-stepper__val mvx-mono${off ? ' is-off' : ''}" title="${off ? 'Consensus is ' + escHtml(fmtLine(x.cons)) : 'Consensus line'}">${escHtml(lineTxt)}</span>
+                        <button type="button" data-mv="step" data-d="1" aria-label="Raise line"${x.keys.indexOf(x.sel) >= x.keys.length - 1 ? ' disabled' : ''}>+</button></span></td>`;
+                const cells = x.cells.map(c => {
+                    const nm = D.names[c.bk] || c.bk;
+                    if (c.odds == null) return `<td class="mvx-cell is-na" title="${escHtml(nm)} · not offered">—</td>`;
+                    const isBest = x.best && c.bk === x.best.bk && !c.alt;
+                    const sideWord = yn ? 'Yes' : (MV.prefs.side === 'over' ? 'Over' : 'Under');
+                    const tip = `${nm} · ${sideWord}${yn ? '' : ' ' + fmtLine(c.line)} ${mvAm(c.odds)}${c.alt ? ' (different line)' : ''}`;
+                    const url = ARB_BOOK_URLS[c.bk];
+                    const inner = `${c.alt ? `<i>${MV.prefs.side === 'over' ? 'o' : 'u'}${escHtml(fmtLine(c.line))}</i>` : ''}<b>${mvAm(c.odds)}</b>`;
+                    return `<td class="mvx-cell${isBest ? ' is-best' : ''}${c.alt ? ' is-alt' : ''}" title="${mvAttr(tip)}">${url ? `<a href="${mvAttr(url)}" target="_blank" rel="noopener">${inner}</a>` : `<span>${inner}</span>`}</td>`;
+                }).join('');
+                return `<tr data-player="${mvAttr(r.player)}" data-market="${mvAttr(r.market_key)}" data-market-label="${mvAttr(r.market_label)}" data-event-id="${mvAttr(r.event_id)}" data-rk="${mvAttr(mvRowKey(r))}">
+                    <td class="mvx-s mvx-s1"><div class="mvx-player"><span class="mvx-player__text"><button type="button" class="col-player mvx-name">${escHtml(r.player)}</button><small>${escHtml(mvMatchup(r, sportKey))}</small></span>
+                        ${statsightAjax.plan === 'sharp' ? `<button type="button" class="mvx-heart${saved ? ' is-on' : ''}" data-mv="watch" aria-pressed="${saved}" title="${saved ? 'On your watchlist' : 'Add to watchlist at the best price'}" ${x.best ? '' : 'disabled'}>${saved ? '♥' : '♡'}</button>` : ''}</div></td>
+                    ${lineCell}
+                    <td class="mvx-s mvx-s3">${x.best ? `<b class="mvx-mono mvx-best">${mvAm(x.best.odds)}</b><small>${escHtml(D.names[x.best.bk] || x.best.bk)}</small>` : '<b class="mvx-mono mvx-dim">—</b><small>no book at this line</small>'}</td>
+                    <td class="mvx-s mvx-s4 mvx-mono ${x.ev == null ? 'is-na' : x.ev > 0 ? 'is-pos' : 'is-neg'}">${x.ev == null ? '–' : (x.ev >= 0 ? '+' : '') + x.ev.toFixed(1) + '%'}</td>
+                    ${cells}</tr>`;
+            }).join('');
+            table = `<div class="mvx-scroll"><table class="mvx-table"><thead>${head}</thead><tbody>${body}</tbody></table></div><span class="mvx-fade" aria-hidden="true"></span>`;
+        }
+        container.innerHTML = `<div class="mvx">
+            <div class="mvx-title"><h2>${escHtml(label)}</h2>${D ? `<span>${escHtml(sportLabel ? sportLabel + ' · ' : '')}${D.rows.length} player${D.rows.length === 1 ? '' : 's'} · ${D.books.length} book${D.books.length === 1 ? '' : 's'}</span>` : ''}</div>
+            <div class="mvx-chips">${markets.map(m => `<button type="button" class="mvx-chip${m.key === st.market ? ' is-on' : ''}" data-mv="market" data-v="${escHtml(m.key)}">${escHtml(MARKET_LABELS[m.key] || m.label)}</button>`).join('')}</div>
+            <div class="mvx-controls">
+                <input type="search" class="mvx-search" placeholder="Search player or team" value="${mvAttr(st.q)}" aria-label="Search player or team">
+                ${yn ? '' : seg(MV.prefs.side, 'side', [['over', 'Over'], ['under', 'Under']])}
+                ${yn ? '' : `<button type="button" class="mvx-exact${MV.prefs.exact ? ' is-on' : ''}" data-mv="exact" role="checkbox" aria-checked="${MV.prefs.exact}" title="Off: show each book's own line when it differs from the consensus"><span class="mvx-box">${MV.prefs.exact ? '✓' : ''}</span>Exact line only</button>`}
+                <span class="mvx-spacer"></span>
+                <span class="mvx-sortlbl">Sort</span>${seg(MV.prefs.sort, 'sort', [['line', yn ? 'Likeliest' : 'Line'], ['ev', 'Best EV'], ['player', 'Player']])}
+            </div>
+            <div class="mvx-tablewrap">${table}</div>
+            <div class="mvx-legend"><span><i class="mvx-sw"></i>Best price at this line</span>${yn ? '' : '<span><i class="mvx-mono mvx-amber">284.5</i>Book’s own line (differs)</span>'}<span>— not offered</span>
+                <span class="mvx-spacer"></span><span>Books with no lines in this market are hidden${statsightAjax.activeBooks ? ' · showing My Books' : ''} · scroll for more →</span></div>
+        </div>`;
+        if (keep) { const s = container.querySelector('.mvx-search'); s.focus(); s.setSelectionRange(keep[0], keep[1]); }
+        const sc = container.querySelector('.mvx-scroll');
+        if (sc) {
+            const fade = container.querySelector('.mvx-fade');
+            const upd = () => fade.classList.toggle('is-hidden', sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 2);
+            sc.addEventListener('scroll', upd, { passive: true }); upd();
+        }
+    }
+
+    function mvBind(container, panel, sportKey) {
+        if (container.dataset.mvBound) return;
+        container.dataset.mvBound = '1';
+        let qT = null;
+        container.addEventListener('input', function (e) {
+            if (!e.target.classList.contains('mvx-search')) return;
+            mvState(sportKey).q = e.target.value;
+            clearTimeout(qT); qT = setTimeout(() => mvDraw(panel, sportKey), 120);
+        });
+        container.addEventListener('click', function (e) {
+            const b = e.target.closest('[data-mv]');
+            if (!b) return;
+            const st = mvState(sportKey), act = b.dataset.mv;
+            if (act === 'market') { st.market = b.dataset.v; renderMarketView(panel, sportKey); return; }
+            if (act === 'side') { MV.prefs.side = b.dataset.v; mvSavePrefs(); mvDraw(panel, sportKey); return; }
+            if (act === 'sort') { MV.prefs.sort = b.dataset.v; mvSavePrefs(); mvDraw(panel, sportKey); return; }
+            if (act === 'exact') { MV.prefs.exact = !MV.prefs.exact; mvSavePrefs(); mvDraw(panel, sportKey); return; }
+            const tr = b.closest('tr[data-rk]');
+            if (!tr) return;
+            const x = mvCompute(sportKey).rows.find(y => mvRowKey(y.r) === tr.dataset.rk);
+            if (!x) return;
+            if (act === 'step') {
+                const i = x.keys.indexOf(x.sel) + +b.dataset.d;
+                if (i < 0 || i >= x.keys.length) return;
+                st.adj[tr.dataset.rk] = x.keys[i] === x.cons ? undefined : x.keys[i];
+                if (st.adj[tr.dataset.rk] === undefined) delete st.adj[tr.dataset.rk];
+                mvDraw(panel, sportKey);
+                return;
+            }
+            if (act === 'watch') {
+                e.stopPropagation();
+                mvToggleWatch(panel, sportKey, x);
+            }
+        });
+    }
+
+    function mvToggleWatch(panel, sportKey, x) {
+        const r = x.r, lineTxt = x.yn ? 'yn' : fmtLine(x.sel);
+        const key = watchlistKey(r.player, r.market_key, r.event_id, lineTxt);
+        const saved = watchlistMap[key];
+        if (saved != null) {
+            delete watchlistMap[key];
+            mvDraw(panel, sportKey);
+            if (saved.id > 0) fetch(statsightAjax.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ action: 'statsight_watchlist_remove', nonce: statsightAjax.nonce, id: saved.id }).toString() });
+            return;
+        }
+        if (!x.best) return;
+        watchlistMap[key] = { id: -1, line: lineTxt };
+        mvDraw(panel, sportKey);
+        const side = x.yn ? 'over' : MV.prefs.side;
+        const allBooks = x.cells.filter(c => c.odds != null && !c.alt).map(c => ({ book: c.bk, odds: c.odds }));
+        fetch(statsightAjax.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ action: 'statsight_watchlist_add', nonce: statsightAjax.nonce, event_id: r.event_id, sport: sportKey, player: r.player,
+                market_key: r.market_key, market_label: r.market_label, line: x.yn ? '0.5' : x.sel, direction: side, odds: x.best.odds, book: x.best.bk,
+                matchup: String(r.matchup).replace(' @ ', ' vs '), all_books: JSON.stringify(allBooks) }).toString() })
+            .then(res => res.json()).then(j => {
+                if (j.success) watchlistMap[key] = { id: j.data.id, line: lineTxt };
+                else { delete watchlistMap[key]; alert(j.data?.message || 'Couldn’t add to your watchlist.'); }
+                mvDraw(panel, sportKey);
+            }).catch(() => { delete watchlistMap[key]; mvDraw(panel, sportKey); });
     }
 
     // Wire view toggle and market/sort selects for each panel
@@ -3563,11 +3648,8 @@ function fmtGameWhen(eventId, iso) {
                     futuresDiv.hidden = true;
                     sharpDiv.hidden   = true;
                     arbDiv.hidden     = true;
-                    controls.hidden   = false;
-                    populateMarketSelect(panel, sportKey);
-                    if (select.value) {
-                        renderMarketView(panel, sportKey, select.value, sortSelect.value);
-                    }
+                    controls.hidden   = true;
+                    renderMarketView(panel, sportKey);
                 } else if (view === 'futures') {
                     eventsDiv.hidden  = true;
                     marketDiv.hidden  = true;
@@ -3603,16 +3685,6 @@ function fmtGameWhen(eventId, iso) {
             });
         });
 
-        if (select) {
-            select.addEventListener('change', function () {
-                if (select.value) renderMarketView(panel, sportKey, select.value, sortSelect.value);
-            });
-        }
-        if (sortSelect) {
-            sortSelect.addEventListener('change', function () {
-                if (select && select.value) renderMarketView(panel, sportKey, select.value, sortSelect.value);
-            });
-        }
     });
 
     // ── Matchup link — click switches to By Game and opens that game ───────
