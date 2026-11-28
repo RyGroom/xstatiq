@@ -16,6 +16,8 @@ const STATSIGHT_FEATURES_RW = '1';
 function statsight_features(): array {
     $all = [
         'props' => [
+            'seo_title' => 'Compare Player Prop Odds Side by Side | xstatiq',
+            'seo_desc'  => 'See player prop prices from major US sportsbooks side by side, with the best price and no-vig EV on each line. Free shows 3 books; Pro adds the rest.',
             'label' => 'Props', 'menu' => 'Sportsbook prices side by side', 'plan' => 'free', 'accent' => '#2e7cf6',
             'plan_note' => 'Free shows 3 sportsbooks · Pro adds the rest, plus player stats & price history',
             'app'   => '/props/', 'open' => 'Open Props',
@@ -34,6 +36,8 @@ function statsight_features(): array {
             ],
         ],
         'player-research' => [
+            'seo_title' => 'Hit Rates & Game Logs for Player Props | xstatiq',
+            'seo_desc'  => 'Check a player\'s last 10 games against tonight\'s line, hit rates and matchup ranks, then compare two props head to head to see which is better. Pro.',
             'label' => 'Player research', 'menu' => 'Game logs, hit rates & head-to-head compare', 'plan' => 'pro', 'accent' => '#2e7cf6',
             'app'   => '/props/', 'open' => 'Open Props',
             'title' => 'Know the player <span>before you bet the line.</span>',
@@ -48,6 +52,8 @@ function statsight_features(): array {
             ],
         ],
         'live-tracker' => [
+            'seo_title' => 'Track Player Props Live Against the Line | xstatiq',
+            'seo_desc'  => 'Follow tonight\'s player props in real time: current stats vs the line, a projected finish and recent form at that number, updated every 30 seconds. Pro.',
             'label' => 'Live Tracker', 'menu' => 'Props against the line, in real time', 'plan' => 'pro', 'accent' => '#22c55e',
             'app'   => '/live/', 'open' => 'Open the Live Tracker',
             'title' => 'Watch your props <span>move in real time.</span>',
@@ -63,6 +69,8 @@ function statsight_features(): array {
             ],
         ],
         'best-value' => [
+            'seo_title' => 'Positive EV Prop Finder With No-Vig Odds | xstatiq',
+            'seo_desc'  => 'We remove the vig from each book\'s line to find a fair price, then rank props priced better than fair across the sports we cover, every 5 minutes. Pro.',
             'label' => 'Best Value', 'menu' => 'Props priced better than fair', 'plan' => 'pro', 'accent' => '#2e7cf6',
             'app'   => '/best-value/', 'open' => 'Open Best Value',
             'title' => 'Find the prices <span>that beat the market.</span>',
@@ -77,6 +85,8 @@ function statsight_features(): array {
             ],
         ],
         'ask-ai' => [
+            'seo_title' => 'AI Sports Betting Assistant for Props | xstatiq',
+            'seo_desc'  => 'Ask about a player, matchup or injury and get a straight answer backed by game logs, live odds from the books we track and projections. Pro plan.',
             'label' => 'Ask AI', 'menu' => 'Straight answers, with the numbers', 'plan' => 'pro', 'accent' => '#8b5cf6',
             'app'   => '/ask/', 'open' => 'Open Ask AI',
             'title' => 'Ask a question. <span>Get a straight answer.</span>',
@@ -94,6 +104,8 @@ function statsight_features(): array {
             ],
         ],
         'watchlist' => [
+            'seo_title' => 'Prop Odds Alerts & Betting Watchlist | xstatiq',
+            'seo_desc'  => 'Save the props you\'re watching, see the best price across the books we track and how it has moved, and get alerts when a book hits your target. Sharp plan.',
             'label' => 'Watchlist', 'menu' => 'Save props, get price alerts', 'plan' => 'sharp', 'accent' => '#2e7cf6',
             'app'   => '/watchlist/', 'open' => 'Open your watchlist',
             'title' => 'Save the prop. <span>We’ll watch the price.</span>',
@@ -126,17 +138,21 @@ function statsight_features(): array {
             ],
         ],
         'arbitrage' => [
-            'label' => 'Arbitrage', 'menu' => 'Bet both sides, lock in profit', 'plan' => 'sharp', 'accent' => '#22c55e',
+            'seo_title' => 'Sports Betting Arbitrage Finder & Calculator | xstatiq',
+            'seo_desc'  => 'Find arbs where two books disagree. Placing both bets at the shown prices can lock in a return; we size both stakes and show how fresh each arb is. Sharp.',
+            'label' => 'Arbitrage', 'menu' => 'Bet both sides when books disagree', 'plan' => 'sharp', 'accent' => '#22c55e',
             'app'   => '/props/?view=arb', 'open' => 'Open Arbitrage',
-            'title' => 'Lock in profit <span>either way.</span>',
-            'sub'   => 'When two books disagree enough, betting both sides guarantees a return. We scan the books we track for arbs, size both stakes for you, and flag how fresh each one is.',
+            'title' => 'Bet both sides <span>when books disagree.</span>',
+            'sub'   => 'When two books disagree enough, betting both sides at the shown prices can lock in a return whichever side wins. We scan the books we track for arbs, size both stakes for you, and flag how fresh each one is.',
             'sections' => [
-                [ 'img' => 'arbitrage', 'kind' => 'desktop', 'h' => 'Every arb, sized and ready',
+                [ 'img' => 'arbitrage', 'kind' => 'desktop', 'h' => 'Arbs, sized and ready',
                   'p' => 'Each arb shows both sides, the books, the profit and how long ago it was found. Enter a total stake and the stakes for each side are worked out for you.',
-                  'points' => [ 'Stakes sized from your total, rounded if you like', 'Freshness on every arb', 'Filter by book and minimum profit, with alerts' ] ],
+                  'points' => [ 'Stakes sized from your total, rounded if you like', 'Freshness on every arb — prices and stake limits can change before you bet', 'Filter by book and minimum profit, with alerts' ] ],
             ],
         ],
         'sharp-moves' => [
+            'seo_title' => 'Steam Moves & Line Movement Tracker | xstatiq',
+            'seo_desc'  => 'See props whose lines moved fast across several books: where they opened, how many books followed, which still lag, and the injury news behind it. Sharp.',
             'label' => 'Sharp Moves', 'menu' => 'Line steam and the books that lag', 'plan' => 'sharp', 'accent' => '#f5b83d',
             'app'   => '/props/?view=sharp', 'open' => 'Open Sharp Moves',
             'title' => 'See the steam <span>before books catch up.</span>',
@@ -204,9 +220,12 @@ function statsight_feature_seo(): ?array {
     $f = statsight_current_feature();
     if ( ! $f ) return null;
     $all = statsight_features();
+    // Search title and description: written for each page (seo_title / seo_desc), else built from the page copy.
     return [
-        'title' => ( 'index' === $f ? 'Features' : $all[ $f ]['label'] . ' — Features' ) . ' | xstatiq',
-        'desc'  => 'index' === $f ? 'Player prop odds from major US sportsbooks, player research, live tracking, value and arbitrage finders, and AI answers.' : wp_strip_all_tags( $all[ $f ]['sub'] ),
+        'title' => 'index' === $f ? 'Prop Betting Tools: Odds, Research & Value | xstatiq'
+            : ( $all[ $f ]['seo_title'] ?? $all[ $f ]['label'] . ' — Features | xstatiq' ),
+        'desc'  => 'index' === $f ? 'Compare player prop odds from major US sportsbooks, research players, track props live and find value and arbs. Start free with 3 books, upgrade for more.'
+            : ( $all[ $f ]['seo_desc'] ?? wp_strip_all_tags( $all[ $f ]['sub'] ) ),
         'url'   => home_url( 'index' === $f ? '/features/' : '/features/' . $f . '/' ),
         'img'   => statsight_feature_img( 'index' === $f ? 'hero-props' : 'hero-' . $f ),
     ];

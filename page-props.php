@@ -3057,7 +3057,7 @@ function fmtGameWhen(eventId, iso) {
                 <div class="arb-upsell">
                     <div class="arb-upsell__icon">&#x26A1;</div>
                     <h3 class="arb-upsell__title">Arbitrage is a Sharp feature</h3>
-                    <p class="arb-upsell__desc">Automatically scan every prop across all books in real time and surface guaranteed-profit opportunities — no game needs to be open.</p>
+                    <p class="arb-upsell__desc">Automatically scan the props and books we track for arbs: two bets that pay the same whichever side wins, at the shown prices. No game needs to be open.</p>
                     <a class="arb-upsell__btn" href="${statsightAjax.homeUrl}">Upgrade to Sharp</a>
                 </div>`;
             return;
@@ -3068,7 +3068,7 @@ function fmtGameWhen(eventId, iso) {
             const P = ARB.prefs;
             container.innerHTML = `<div class="arbx">
                 <div class="arbx-head">
-                    <div class="arbx-head__text"><h2 class="arbx-title">Arbitrage</h2><p class="arbx-subtitle">Bet both sides at two books to lock in profit either way. Arbs close fast — act on fresh ones.</p></div>
+                    <div class="arbx-head__text"><h2 class="arbx-title">Arbitrage</h2><p class="arbx-subtitle">Bet both sides at two books: at the shown prices, you get the same return whichever side wins. Arbs close fast — act on fresh ones.</p></div>
                     <div class="arbx-head__right">
                         <label class="arbx-stake"><span class="arbx-stake__label">Total stake</span><span class="arbx-stake__box"><span>$</span><input type="number" min="1" step="1" inputmode="decimal" value="${escHtml(String(P.stake))}" data-arb-stake aria-label="Total stake in dollars"></span></label>
                         <button type="button" class="arbx-switch" role="switch" aria-checked="${P.round}" data-arb-round><span class="arbx-switch__track"><span></span></span>Round to $1</button>
