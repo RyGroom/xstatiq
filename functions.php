@@ -11328,3 +11328,4 @@ require_once __DIR__ . '/inc/arbitrage.php';
 require_once __DIR__ . '/inc/watchlist.php';
 require_once __DIR__ . '/inc/community.php';
 require_once __DIR__ . '/inc/account.php';
+require_once __DIR__ . '/inc/blog.php';
