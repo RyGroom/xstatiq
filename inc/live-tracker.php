@@ -545,6 +545,20 @@ function statsight_live_box_block( string $sport, array $block ): array {
  * Every player in today's live games for a sport, plus the next start if nothing is live. Cached 30 s for everyone.
  * $game_ids (ESPN ids) skips the scoreboard and the cache, for checking the page against finished games.
  */
+/**
+ * When the next game starts, with the day, in ET: "today at 7:00 PM ET", "tomorrow (Sunday) at 1:00 PM ET",
+ * or "Monday, Nov 30 at 8:15 PM ET". The time alone read as today on a day with no games left.
+ */
+function statsight_live_next_start( int $ts ): string {
+    $et   = new DateTimeZone( 'America/New_York' );
+    $when = ( new DateTime( '@' . $ts ) )->setTimezone( $et );
+    $days = (int) ( new DateTime( 'today', $et ) )->diff( ( clone $when )->setTime( 0, 0 ) )->format( '%r%a' );
+    $time = $when->format( 'g:i A' ) . ' ET';
+    if ( 0 >= $days ) return 'today at ' . $time;
+    if ( 1 === $days ) return 'tomorrow (' . $when->format( 'l' ) . ') at ' . $time;
+    return $when->format( 'l, M j' ) . ' at ' . $time;
+}
+
 function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = null ): array {
     $cfg    = STATSIGHT_LIVE_SPORTS[ $sport ];
     $cached = null === $game_ids ? get_transient( "statsight_live_tracker_$sport" ) : false;
@@ -774,7 +788,7 @@ function statsight_live_tracker_data( string $sport = 'nba', ?array $game_ids = 
         'markets'    => array_map( fn( $m ) => $m[1], $cfg['markets'] ),
         'games'      => $out_games,
         'players'    => $rows,
-        'next_tip'   => $next ? statsight_ai_picks_time( gmdate( 'Y-m-d H:i:s', (int) min( array_map( 'strtotime', $next ) ) ) ) : null,
+        'next_tip'   => $next ? statsight_live_next_start( (int) min( array_map( 'strtotime', $next ) ) ) : null,
         'updated'    => time(),
     ];
     if ( null === $game_ids ) {
