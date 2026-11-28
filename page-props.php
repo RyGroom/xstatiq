@@ -3214,94 +3214,199 @@ function fmtGameWhen(eventId, iso) {
      * Fetch line movement data for all of today's events and render the Sharp Moves view.
      * No game detail needs to be open — data comes directly from the DB via the server.
      */
+    // ── Sharp Moves ───────────────────────────────────────────────────────
+    // Props whose main line moved across several books (inc/sharp-moves.php), with the books that haven't moved yet
+    // surfaced as the bet. Filters persist on this device; the list refreshes every minute while open.
+    const SM_PREFS_KEY = 'xs_sm_prefs';
+    const SM = {
+        prefs: (function () {
+            const d = { win: 360, min: 5, steam: false, sort: 'new' };
+            try { return Object.assign(d, JSON.parse(localStorage.getItem(SM_PREFS_KEY) || '{}')); } catch (e) { return d; }
+        })(),
+        data: {}, st: {}, timers: {},
+    };
+    const SM_STALE = 15 * 60;   // seconds since we last confirmed a lagging price (pregame odds refresh every ~10 min)
+    const smSavePrefs = () => { try { localStorage.setItem(SM_PREFS_KEY, JSON.stringify(SM.prefs)); } catch (e) { /* private mode */ } };
+    const smSt = s => SM.st[s] || (SM.st[s] = { q: '', market: '', open: {} });
+    const smAm = o => o == null ? '—' : (o > 0 ? '+' : '') + o;
+    const smLine = v => (Math.round(v * 2) / 2).toFixed(1);
+    const smAgo = sec => sec < 60 ? Math.max(0, Math.round(sec)) + 's' : sec < 3600 ? Math.round(sec / 60) + 'm' : Math.round(sec / 3600) + 'h';
+    const smAttr = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const SM_SIG = [['Moderate', '#8b9099'], ['Strong', '#f5b83d'], ['Steam', '#22c55e']];
+
     function renderSharpMoves(panel, sportKey) {
         const container = panel.querySelector('.panel-sharp-view');
         if (!container) return;
-
-        container.innerHTML = '<div class="empty-state empty-state--loading"><p class="empty-state__title">Scanning for line moves&hellip;</p></div>';
-
-        const params = new URLSearchParams({
-            action: 'statsight_get_line_moves',
-            nonce:  statsightAjax.nonce,
-            sport:  sportKey,
-        });
-
-        fetch(`${statsightAjax.url}?${params}`)
-            .then(r => r.json())
-            .then(function (json) {
-                if (!json.success) throw new Error(json.data?.message || 'Request failed');
-                buildSharpTable(container, json.data);
-            })
-            .catch(function (err) {
-                container.innerHTML = `<p class="sharp-empty__title" style="padding:1rem">Failed to load data: ${escHtml(err.message)}</p>`;
-            });
-    }
-
-    function buildSharpTable(container, moves) {
-        const sportKey = container.closest('.league-panel')?.dataset.sportKey ?? '';
-        moves = moves.filter(m => !isEventEnded(sportKey, m.event_id));
-
-        if (!moves.length) {
-            container.innerHTML = `
-                <div class="sharp-empty">
-                    <p class="sharp-empty__title">No significant line movement yet</p>
-                    <p class="sharp-empty__sub">Line moves appear here once books start adjusting. Check back closer to game time.</p>
-                </div>`;
+        smBind(container, panel, sportKey);
+        if (statsightAjax.plan !== 'sharp') {
+            container.innerHTML = `<div class="mvx"><div class="mvx-empty">Sharp Moves is part of the Sharp plan. <a href="${smAttr(statsightAjax.homeUrl || '/pricing/')}">See plans ›</a></div></div>`;
             return;
         }
+        if (SM.data[sportKey]) smDraw(panel, sportKey); else container.innerHTML = '<div class="mvx"><div class="mvx-empty">Finding line moves…</div></div>';
+        smLoad(panel, sportKey);
+        clearInterval(SM.timers[sportKey]);
+        SM.timers[sportKey] = setInterval(function () {
+            if (panel.dataset.view !== 'sharp' || !panel.classList.contains('is-active') || document.hidden) return;
+            smLoad(panel, sportKey);
+        }, 60000);
+    }
+    function smLoad(panel, sportKey) {
+        const params = new URLSearchParams({ action: 'statsight_get_sharp_moves', nonce: statsightAjax.nonce, sport: sportKey });
+        return fetch(`${statsightAjax.url}?${params}`).then(r => r.json()).then(function (json) {
+            if (!json.success) throw new Error(json.data?.message || 'Request failed');
+            SM.data[sportKey] = json.data;
+            SM.data[sportKey].loadedAt = Date.now() / 1000;
+            smDraw(panel, sportKey);
+        }).catch(function (err) {
+            if (!SM.data[sportKey]) panel.querySelector('.panel-sharp-view').innerHTML = `<div class="mvx"><div class="mvx-empty">Couldn’t load line moves (${escHtml(err.message)}).</div></div>`;
+        });
+    }
 
-        const rows = moves.map(function (m) {
-            const dir      = m.delta > 0 ? 'up' : 'down';
-            const arrow    = m.delta > 0 ? '▲' : '▼';
-            const sign     = m.delta > 0 ? '+' : '';
-            const deltaStr = `${sign}${parseFloat(m.delta).toFixed(1)}`;
-            const label    = fmtMarket(m.market_key);
-            return `
-                <tr data-player="${escHtml(m.player)}" data-event-id="${escHtml(m.event_id)}" data-market="${escHtml(m.market_key)}">
-                    <td class="sharp-col-player">${escHtml(m.player)}</td>
-                    <td class="sharp-col-market">${escHtml(label)}</td>
-                    <td class="sharp-col-matchup"><button class="matchup-link">${escHtml(m.matchup)}</button>${(() => { const w = fmtGameWhen(m.event_id, m.game_time); return w ? `<span class="matchup-when">${escHtml(w)}</span>` : ''; })()}</td>
-                    <td class="sharp-col-open">${m.open_line}</td>
-                    <td class="sharp-col-current">${m.current_line}</td>
-                    <td class="sharp-col-move sharp-col-move--${dir}">${arrow} ${deltaStr}</td>
-                </tr>`;
+    function smRows(sportKey) {
+        const D = SM.data[sportKey], st = smSt(sportKey), P = SM.prefs;
+        const now = D.now + (Date.now() / 1000 - D.loadedAt);
+        const q = st.q.trim().toLowerCase();
+        const base = (D.moves || []).filter(m => now - m.last <= P.win * 60 && m.pct >= P.min && (!P.steam || m.steam)
+            && (!q || (m.player + ' ' + m.matchup + ' ' + m.label).toLowerCase().includes(q)));
+        const list = base.filter(m => !st.market || m.market === st.market);
+        list.sort(P.sort === 'big' ? (a, b) => b.pct - a.pct : P.sort === 'sig' ? (a, b) => b.level - a.level || b.last - a.last : (a, b) => b.last - a.last);
+        return { base, list, now };
+    }
+
+    function smGame(m, sportKey) {
+        const [away, home] = String(m.matchup).split(' @ ');
+        const g = home ? `${shortTeam(away, sportKey)} @ ${shortTeam(home, sportKey)}` : m.matchup;
+        const w = fmtGameWhen(m.event, m.start);
+        return w ? `${g} · ${w}` : g;
+    }
+    function smChart(m) {
+        const pts = m.chart.map((v, i) => [i, v]).filter(p => p[1] != null);
+        if (pts.length < 2) return '<span class="smx-nochart">Not enough history to chart</span>';
+        const vals = pts.map(p => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), sp = Math.max(hi - lo, 0.5);
+        const d = pts.map((p, k) => (k ? 'L' : 'M') + (p[0] * 300 / 23).toFixed(1) + ' ' + (58 - (p[1] - lo) / sp * 52).toFixed(1)).join(' ');
+        return `<svg class="smx-chart" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="${m.up ? '#4ade80' : '#f87171'}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+    }
+    function smLag(m, now, mobile) {
+        const l = m.pending[0];
+        if (!l) return `<span class="smx-none">All books moved</span>`;
+        const stale = l.seen != null && l.seen > SM_STALE;
+        const seen = l.seen == null ? '' : (stale ? `checked ${smAgo(l.seen)} ago · may be gone` : `checked ${smAgo(l.seen)} ago`);
+        const url = ARB_BOOK_URLS[l.bk];
+        const side = m.up ? 'o' : 'u';
+        const tip = stale ? 'Last confirmed over 15 minutes ago — check the book before betting' : 'This book hasn’t moved yet';
+        const inner = mobile
+            ? `<span class="smx-lag__l"><small>Still at old line · ${escHtml(fmtBook(l.bk))}</small><b class="mvx-mono">${side}${smLine(+l.line)} <em>${smAm(l.price)}</em></b></span><small class="smx-lag__seen">${escHtml(seen)}</small>`
+            : `<span class="smx-lag__l"><b class="mvx-mono">${side}${smLine(+l.line)} <em>${smAm(l.price)}</em></b><small>${escHtml(fmtBook(l.bk))}</small><small class="smx-lag__seen">${escHtml(seen)}</small></span><span class="smx-lag__chev">›</span>`;
+        const cls = `smx-lag${stale ? ' is-stale' : ''}${mobile ? ' smx-lag--m' : ''}`;
+        return url ? `<a class="${cls}" href="${smAttr(url)}" target="_blank" rel="noopener" title="${smAttr(tip)}" data-sm="stop">${inner}</a>` : `<span class="${cls}" title="${smAttr(tip)}">${inner}</span>`;
+    }
+    function smSignal(m) {
+        const [name, c] = SM_SIG[m.level - 1];
+        return `<span class="smx-sig"><span class="smx-bars"><i style="background:${c}"></i><i style="background:${m.level >= 2 ? c : '#2a2f38'}"></i><i style="background:${m.level >= 3 ? c : '#2a2f38'}"></i></span><b style="color:${c}">${name}</b></span>
+            <small>${m.moved}/${m.total} books · ${m.span < 60 ? m.span + ' min' : Math.round(m.span / 60) + 'h'}</small>`;
+    }
+    function smPropHref(m, sportKey) {
+        return location.pathname + '?' + new URLSearchParams({ sport: sportKey, event: m.event, market: m.market, player: m.player }).toString();
+    }
+
+    function smDraw(panel, sportKey) {
+        const container = panel.querySelector('.panel-sharp-view');
+        const D = SM.data[sportKey], st = smSt(sportKey), P = SM.prefs;
+        if (!D) return;
+        const a = document.activeElement, keep = a && a.classList.contains('smx-search') && panel.contains(a) ? [a.selectionStart, a.selectionEnd] : null;
+        const { base, list, now } = smRows(sportKey);
+        const mobile = window.matchMedia('(max-width: 859px)').matches;
+        const markets = [...new Set((D.moves || []).map(m => m.market))];
+        const counts = m => base.filter(x => !m || x.market === m).length;
+        const labelOf = mk => (D.moves.find(m => m.market === mk) || {}).label || mk;
+        const seg = (cur, act, opts) => `<div class="mvx-seg">${opts.map(([v, l]) => `<button type="button" class="${String(v) === String(cur) ? 'is-on' : ''}" data-sm="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+        const checked = Math.max(0, Math.round(now - D.checked));
+
+        const rows = list.map(m => {
+            const open = !!st.open[m.key], dirC = m.up ? 'is-pos' : 'is-neg';
+            const ago = now - m.last, agoC = ago <= 900 ? 'is-pos' : ago <= 3600 ? 'is-mid' : 'is-old';
+            const news = m.news ? `<span class="smx-news" title="${smAttr((m.news.who === 'teammate' ? m.news.name + ' (' + m.news.status + '): ' : '') + m.news.text)}">NEWS</span>` : '';
+            const move = `<span class="smx-move mvx-mono"><span class="smx-dim">${smLine(m.open)}</span><span class="smx-arrow">→</span><b>${smLine(m.cur)}</b></span>
+                <small class="smx-dir ${dirC}">${m.up ? '▲' : '▼'} ${m.up ? '+' : '−'}${m.pct.toFixed(1)}% ${m.up ? 'OVER' : 'UNDER'}</small>`;
+            const price = `<span class="mvx-mono smx-price"><span class="smx-dim">${smAm(m.j0)}</span> → <b>${smAm(m.j1)}</b></span>
+                <small class="${m.confirm ? 'is-pos' : 'smx-dim'}" title="${m.confirm ? `The ${m.up ? 'Over' : 'Under'} also got more expensive — stronger signal` : 'The line moved but the price didn’t follow — weaker signal'}">${m.confirm ? '✓ price confirms' : 'price didn’t follow'}</small>`;
+            const who = `<a class="smx-name" href="${smAttr(smPropHref(m, sportKey))}" data-sm="stop">${escHtml(m.player)}</a><span class="smx-mkt">${escHtml(m.label)}</span>${news}`;
+            const panelHtml = !open ? '' : `<div class="smx-detail">
+                <div class="smx-detail__chart"><span class="smx-label">CONSENSUS LINE · LAST 24H</span>${smChart(m)}
+                    <span class="smx-axis mvx-mono"><span>24h ago</span><span>now · ${smLine(m.cur)}</span></span>
+                    ${m.news ? `<span class="smx-newsline">News${m.news.who === 'teammate' ? ` (teammate ${escHtml(m.news.name)}, ${escHtml(m.news.status)})` : ` (${escHtml(m.news.status)})`}: ${escHtml(m.news.text)}</span>` : ''}</div>
+                <div class="smx-detail__books">
+                    <div><span class="smx-label">MOVED · ${m.moved} BOOKS · <span class="mvx-mono">${smLine(m.open)} → ${smLine(m.cur)}</span></span>
+                        <div class="smx-moved">${m.movedList.map((x, i) => `<span><em class="mvx-mono">${smAgo(now - x.at)}</em>${escHtml(fmtBook(x.bk))}${i === 0 ? '<i>FIRST</i>' : ''}</span>`).join('')}</div></div>
+                    ${m.pending.length ? `<div><span class="smx-label">NOT MOVED YET</span><div class="smx-pend">${m.pending.map(p => { const u = ARB_BOOK_URLS[p.bk]; const t = `${escHtml(fmtBook(p.bk))} <span class="mvx-mono">${m.up ? 'o' : 'u'}${smLine(+p.line)} ${smAm(p.price)}</span>${u ? ' ›' : ''}`;
+                        return u ? `<a href="${smAttr(u)}" target="_blank" rel="noopener" data-sm="stop">${t}</a>` : `<span>${t}</span>`; }).join('')}</div></div>` : ''}
+                </div></div>`;
+            if (mobile) {
+                return `<div class="smx-card">
+                    <div class="smx-card__top"><div class="smx-card__who"><span class="smx-whoLine">${who}</span><small>${escHtml(smGame(m, sportKey))}</small></div><span class="mvx-mono smx-ago ${agoC}">${smAgo(ago)} ago</span></div>
+                    <div class="smx-card__mid"><div>${move}</div><div class="smx-card__sig">${smSignal(m)}</div></div>
+                    ${smLag(m, now, true)}
+                    <button type="button" class="smx-more" data-sm="toggle" data-k="${smAttr(m.key)}" aria-expanded="${open}">${open ? 'Hide details' : 'Books & history'}</button>
+                    ${panelHtml}</div>`;
+            }
+            return `<div class="smx-row${open ? ' is-open' : ''}">
+                <div class="smx-grid smx-row__main" data-sm="toggle" data-k="${smAttr(m.key)}" role="button" tabindex="0" aria-expanded="${open}">
+                    <div class="smx-prop"><span class="smx-whoLine">${who}</span><small>${escHtml(smGame(m, sportKey))}</small></div>
+                    <div class="smx-col">${move}</div>
+                    <div class="smx-col">${price}</div>
+                    <div class="smx-col">${smSignal(m)}</div>
+                    <span class="mvx-mono smx-ago ${agoC}">${smAgo(ago)}</span>
+                    <div>${smLag(m, now, false)}</div>
+                    <span class="smx-chevbox"><i class="${open ? 'is-open' : ''}"></i></span>
+                </div>${panelHtml}</div>`;
         }).join('');
 
-        container.innerHTML = `
-            <div class="sharp-view__threshold-wrap">
-                <label class="sharp-view__threshold-label">Min move:
-                    <span class="bv-number-unit">+/-</span><input type="number" class="sharp-view__threshold bv-number-input" value="0.5" min="0" step="0.5" style="width:6ch">
-                </label>
+        const empty = `<div class="mvx-empty">${(D.moves || []).length ? 'No moves match. Try a longer window or a smaller minimum move.' : 'No significant line moves right now. Moves show up here as books adjust lines before games.'}</div>`;
+        container.innerHTML = `<div class="mvx smx">
+            <div class="smx-head"><div><h2>Sharp moves</h2><p>Lines that moved fast across several books — usually a sign of sharp money or news. Books that haven’t caught up yet are where the value is.</p></div>
+                <span class="smx-live"><i></i>Live · checked ${smAgo(checked)} ago</span></div>
+            ${markets.length > 1 ? `<div class="mvx-chips"><button type="button" class="mvx-chip${!st.market ? ' is-on' : ''}" data-sm="market" data-v="">All markets <span>${counts('')}</span></button>${markets.map(mk => `<button type="button" class="mvx-chip${st.market === mk ? ' is-on' : ''}" data-sm="market" data-v="${smAttr(mk)}">${escHtml(labelOf(mk))} <span>${counts(mk)}</span></button>`).join('')}</div>` : ''}
+            <div class="mvx-controls">
+                <input type="search" class="mvx-search smx-search" placeholder="Search player or team" value="${smAttr(st.q)}" aria-label="Search player or team">
+                <span class="smx-ctl"><span class="mvx-sortlbl">Window</span>${seg(P.win, 'win', [[60, '1h'], [360, '6h'], [1440, '24h']])}</span>
+                <span class="smx-ctl" title="Move size as % of the line, so 5 rec yds and 15 pass yds compare fairly"><span class="mvx-sortlbl">Min move</span>${seg(P.min, 'min', [[3, '3%+'], [5, '5%+'], [10, '10%+']])}</span>
+                <button type="button" class="mvx-exact${P.steam ? ' is-on' : ''}" data-sm="steam" role="checkbox" aria-checked="${P.steam}" title="5+ books moved within 15 minutes, with the price confirming"><span class="mvx-box">${P.steam ? '✓' : ''}</span>Steam only <span class="smx-dim">· 5+ books in 15 min</span></button>
+                <span class="mvx-spacer"></span>${seg(P.sort, 'sort', [['new', 'Newest'], ['big', 'Biggest move'], ['sig', 'Strongest signal']])}
             </div>
-            <div class="sharp-view__table-wrap">
-                <table class="props-table sharp-view__table">
-                    <thead>
-                        <tr>
-                            <th>Player</th>
-                            <th>Market</th>
-                            <th>Matchup</th>
-                            <th>Open</th>
-                            <th>Current</th>
-                            <th>Move</th>
-                        </tr>
-                    </thead>
-                    <tbody>${rows}</tbody>
-                </table>
-            </div>`;
+            ${list.length ? (mobile ? `<div class="smx-cards">${rows}</div>` : `<div class="smx-table"><div class="smx-table__in">
+                <div class="smx-grid smx-thead"><span>PROP</span><span>LINE MOVE</span><span>PRICE</span><span title="How many books moved, and how fast">SIGNAL</span><span>WHEN</span><span title="Best price at a book that hasn’t moved yet">STILL AT OLD LINE</span><span></span></div>
+                ${rows}</div></div>`) : empty}
+            <p class="ftx-note">Moves are measured from each market’s first stable line (posted at 2+ books), not the placeholder opener; a book’s line is the one it prices closest to even. Signal: <b>Steam</b> = 5+ books within 15 min with the price confirming · <b>Strong</b> = 4+ books or ≥8% move · <b>Moderate</b> = the rest — one level lower when the price didn’t follow. News comes from the injury feed (player or a key teammate) around the time of the move.</p>
+        </div>`;
+        if (keep) { const s = container.querySelector('.smx-search'); s.focus(); s.setSelectionRange(keep[0], keep[1]); }
+    }
 
-        function applyThreshold(min) {
-            container.querySelectorAll('tbody tr').forEach(function (row) {
-                const moveCell = row.querySelector('.sharp-col-move');
-                if (!moveCell) return;
-                const num = parseFloat(moveCell.textContent.replace(/[▲▼+\s]/g, ''));
-                row.hidden = isNaN(num) || Math.abs(num) < min;
-            });
-        }
-
-        container.querySelector('.sharp-view__threshold').addEventListener('input', function () {
-            const min = parseFloat(this.value);
-            if (!isNaN(min)) applyThreshold(min);
+    function smBind(container, panel, sportKey) {
+        if (container.dataset.smBound) return;
+        container.dataset.smBound = '1';
+        let qT = null;
+        container.addEventListener('input', function (e) {
+            if (!e.target.classList.contains('smx-search')) return;
+            smSt(sportKey).q = e.target.value;
+            clearTimeout(qT); qT = setTimeout(() => smDraw(panel, sportKey), 120);
         });
+        container.addEventListener('keydown', function (e) {
+            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-sm="toggle"]')) { e.preventDefault(); e.target.click(); }
+        });
+        container.addEventListener('click', function (e) {
+            const b = e.target.closest('[data-sm]');
+            if (!b) return;
+            const act = b.dataset.sm, P = SM.prefs, st = smSt(sportKey);
+            if (act === 'stop') return;   // links: open, don't toggle the row
+            if (act === 'toggle') { st.open[b.dataset.k] = !st.open[b.dataset.k]; }
+            else if (act === 'market') st.market = b.dataset.v;
+            else if (act === 'win') { P.win = +b.dataset.v; smSavePrefs(); }
+            else if (act === 'min') { P.min = +b.dataset.v; smSavePrefs(); }
+            else if (act === 'steam') { P.steam = !P.steam; smSavePrefs(); }
+            else if (act === 'sort') { P.sort = b.dataset.v; smSavePrefs(); }
+            smDraw(panel, sportKey);
+        });
+        window.matchMedia('(max-width: 859px)').addEventListener('change', () => { if (SM.data[sportKey]) smDraw(panel, sportKey); });
     }
 
     // ── Market View ────────────────────────────────────────────────────────
