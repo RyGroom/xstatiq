@@ -1753,6 +1753,7 @@ add_action( 'wp_head', 'statsight_inline_globals' );
  */
 function statsight_meta_tags(): void {
     if ( is_404() ) return;
+    if ( function_exists( 'statsight_current_feature' ) && statsight_current_feature() ) return;   // inc/features.php has its own
 
     $pages = [
         'props'          => 'Compare player prop odds across major US sportsbooks, with hit rates, player intel and live stats.',
@@ -1771,7 +1772,7 @@ function statsight_meta_tags(): void {
     $url   = home_url( add_query_arg( [] ) );
     $type  = 'website';
     if ( is_front_page() ) {
-        $desc = 'xstatiq compares player prop odds across every major US sportsbook and finds the edges: Best Value, arbitrage, hit rates and AI analysis.';
+        $desc = 'xstatiq compares player prop odds across major US sportsbooks and finds the edges: Best Value, arbitrage, hit rates and AI analysis.';
         $url  = home_url( '/' );
     } elseif ( is_singular( 'post' ) ) {
         $desc = get_the_excerpt();

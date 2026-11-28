@@ -185,40 +185,76 @@ function statsight_current_feature(): ?string {
     return 'index' === $f || isset( statsight_features()[ $f ] ) ? $f : null;
 }
 
-add_action( 'template_redirect', function () {
-    $f = get_query_var( 'xs_feature' );
-    if ( $f && null === statsight_current_feature() ) {
-        global $wp_query;
-        $wp_query->set_404();
-        status_header( 404 );
+// An unknown (or hidden) feature is a real 404 from the start, so the theme and SEO plugins treat it like any
+// other missing page instead of building it as the blog first.
+add_filter( 'request', function ( $vars ) {
+    $f = $vars['xs_feature'] ?? '';
+    if ( '' !== $f && 'index' !== $f && ! isset( statsight_features()[ $f ] ) ) {
+        return [ 'error' => '404' ];
     }
+    return $vars;
 } );
 
 add_filter( 'template_include', function ( $template ) {
     return statsight_current_feature() ? get_template_directory() . '/features.php' : $template;
 } );
 
-add_filter( 'document_title_parts', function ( $parts ) {
+/** Title, description, URL and image for the current feature page (null when this isn't one). */
+function statsight_feature_seo(): ?array {
     $f = statsight_current_feature();
-    if ( $f ) {
-        $parts['title'] = 'index' === $f ? 'Features' : statsight_features()[ $f ]['label'] . ' — Features';
-    }
-    return $parts;
-} );
+    if ( ! $f ) return null;
+    $all = statsight_features();
+    return [
+        'title' => ( 'index' === $f ? 'Features' : $all[ $f ]['label'] . ' — Features' ) . ' | xstatiq',
+        'desc'  => 'index' === $f ? 'Player prop odds from major US sportsbooks, player research, live tracking, value and arbitrage finders, and AI answers.' : wp_strip_all_tags( $all[ $f ]['sub'] ),
+        'url'   => home_url( 'index' === $f ? '/features/' : '/features/' . $f . '/' ),
+        'img'   => statsight_feature_img( 'index' === $f ? 'hero-props' : 'hero-' . $f ),
+    ];
+}
+
+// The page title. The main query on these URLs is the blog's, so without this the tab (and Rank Math, which
+// uses pre_get_document_title at 15) would show the blog's title.
+add_filter( 'pre_get_document_title', function ( $title ) {
+    $seo = statsight_feature_seo();
+    return $seo ? $seo['title'] : $title;
+}, 99 );
+
+// Rank Math: the feature page's own title, description, canonical, social tags and schema, not the blog's.
+add_filter( 'rank_math/frontend/title', fn( $t ) => statsight_feature_seo()['title'] ?? $t, 99 );
+add_filter( 'rank_math/frontend/description', fn( $d ) => statsight_feature_seo()['desc'] ?? $d, 99 );
+add_filter( 'rank_math/frontend/canonical', fn( $c ) => statsight_feature_seo()['url'] ?? $c, 99 );
+add_filter( 'rank_math/opengraph/url', fn( $u ) => statsight_feature_seo()['url'] ?? $u, 99 );
+foreach ( [ 'facebook/og_title' => 'title', 'facebook/og_description' => 'desc', 'twitter/twitter_title' => 'title', 'twitter/twitter_description' => 'desc' ] as $hook => $key ) {
+    add_filter( 'rank_math/opengraph/' . $hook, fn( $v ) => statsight_feature_seo()[ $key ] ?? $v, 99 );
+}
+foreach ( [ 'facebook', 'twitter' ] as $network ) {
+    add_action( "rank_math/opengraph/{$network}/add_images", function ( $image ) {
+        $seo = statsight_feature_seo();
+        if ( $seo && method_exists( $image, 'add_image' ) ) $image->add_image( $seo['img'] );
+    } );
+}
+add_filter( 'rank_math/json_ld', function ( $data ) {
+    $seo = statsight_feature_seo();
+    if ( ! $seo || ! is_array( $data ) ) return $data;
+    $keep            = array_intersect_key( $data, array_flip( [ 'publisher', 'WebSite' ] ) );
+    $keep['WebPage'] = [ '@type' => 'WebPage', '@id' => $seo['url'] . '#webpage', 'url' => $seo['url'], 'name' => $seo['title'],
+                         'description' => $seo['desc'], 'isPartOf' => [ '@id' => home_url( '/#website' ) ], 'inLanguage' => get_bloginfo( 'language' ) ];
+    return $keep;
+}, 99 );
 
 add_filter( 'body_class', function ( $classes ) {
     if ( statsight_current_feature() ) $classes[] = 'xs-features-page';
     return $classes;
 } );
 
+// Without Rank Math (local), print the basics ourselves; with it, the filters above fill its tags instead.
 add_action( 'wp_head', function () {
-    $f = statsight_current_feature();
-    if ( ! $f ) return;
-    $all  = statsight_features();
-    $desc = 'index' === $f ? 'Player prop odds from major US sportsbooks, live tracking, value finders, AI answers and more.' : wp_strip_all_tags( $all[ $f ]['sub'] );
-    $img  = statsight_feature_img( 'index' === $f ? 'hero-props' : 'hero-' . $f );
-    echo '<meta name="description" content="' . esc_attr( $desc ) . '">' . "\n";
-    echo '<meta property="og:title" content="' . esc_attr( 'index' === $f ? 'xstatiq features' : 'xstatiq — ' . $all[ $f ]['label'] ) . '">' . "\n";
-    echo '<meta property="og:description" content="' . esc_attr( $desc ) . '">' . "\n";
-    echo '<meta property="og:image" content="' . esc_url( $img ) . '">' . "\n";
+    $seo = statsight_feature_seo();
+    if ( ! $seo || defined( 'RANK_MATH_VERSION' ) ) return;
+    echo '<meta name="description" content="' . esc_attr( $seo['desc'] ) . '">' . "\n";
+    echo '<link rel="canonical" href="' . esc_url( $seo['url'] ) . '">' . "\n";
+    echo '<meta property="og:title" content="' . esc_attr( $seo['title'] ) . '">' . "\n";
+    echo '<meta property="og:description" content="' . esc_attr( $seo['desc'] ) . '">' . "\n";
+    echo '<meta property="og:url" content="' . esc_url( $seo['url'] ) . '">' . "\n";
+    echo '<meta property="og:image" content="' . esc_url( $seo['img'] ) . '">' . "\n";
 }, 5 );
