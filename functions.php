@@ -37,7 +37,7 @@ function statsight_create_odds_history_table(): void {
 
     $charset    = $wpdb->get_charset_collate();
     $current_db = (int) get_option( 'statsight_odds_history_db_version', 0 );
-    $target_db  = 20;
+    $target_db  = 21; // v21: prop alerts line_move, base_line (watchlist alerts)
 
     if ( $current_db >= $target_db ) {
         return;
@@ -216,6 +216,8 @@ function statsight_create_odds_history_table(): void {
         direction    VARCHAR(10)     NOT NULL DEFAULT 'over',
         target_odds  SMALLINT        NOT NULL,
         matchup      VARCHAR(200)    NOT NULL DEFAULT '',
+        line_move    TINYINT(1)      NOT NULL DEFAULT 0,
+        base_line    VARCHAR(20)     NOT NULL DEFAULT '',
         triggered    TINYINT(1)      NOT NULL DEFAULT 0,
         created_at   DATETIME        NOT NULL,
         PRIMARY KEY  (id),
@@ -10112,10 +10114,22 @@ function statsight_notif_check_prop_alerts( int $user_id, array $payloads ): voi
         $payload = $payloads[ $a_event_id ] ?? null;
         if ( ! $payload ) continue;
 
+        // Watchlist alerts can also fire when the main line moves off the one it had when the alert was set.
+        $moved_to = null;
+        if ( ! empty( $alert['line_move'] ) ) {
+            $main = $payload['default_lines'][ preg_replace( '/_alternate$/', '', $a_market_key ) ][ $a_player ] ?? null;
+            if ( $main !== null ) {
+                if ( (string) $alert['base_line'] === '' ) {
+                    $wpdb->update( $alerts_table, [ 'base_line' => (string) $main ], [ 'id' => (int) $alert['id'] ] );
+                } elseif ( (float) $main !== (float) $alert['base_line'] ) {
+                    $moved_to = (string) $main;
+                }
+            }
+        }
+
         $line_data = $payload['props'][ $a_market_key ][ $a_player ][ $a_line ]
                   ?? $payload['props'][ $a_market_key . '_alternate' ][ $a_player ][ $a_line ]
-                  ?? null;
-        if ( ! $line_data ) continue;
+                  ?? [];
 
         // Find the best current odds for the specified direction across all books.
         $best_odds = null;
@@ -10129,26 +10143,32 @@ function statsight_notif_check_prop_alerts( int $user_id, array $payloads ): voi
             }
         }
 
-        if ( $best_odds === null ) continue;
+        // Fires when the best available odds meet or beat the target, or the line moved.
+        $price_hit = $best_odds !== null && $best_odds >= $a_target;
+        if ( ! $price_hit && $moved_to === null ) continue;
 
-        // Alert fires when best available odds meets or exceeds the target.
-        if ( $best_odds < $a_target ) continue;
-
-        $book_labels  = $payload['books'] ?? [];
-        $book_display = $book_labels[ $best_bk ] ?? $best_bk;
-        $odds_display = statsight_fmt_odds( $best_odds );
+        $book_labels    = $payload['books'] ?? [];
+        $book_display   = $book_labels[ $best_bk ] ?? $best_bk;
+        $odds_display   = $best_odds !== null ? statsight_fmt_odds( $best_odds ) : '—';
         $target_display = statsight_fmt_odds( $a_target );
+        $from_watchlist = ! empty( $alert['line_move'] ) || (string) $alert['base_line'] !== '';
+        $link           = home_url( $from_watchlist ? '/watchlist/' : '/props/' );
+        $link_label     = $from_watchlist ? 'View Watchlist' : 'View Props';
 
-        $subject = "Odds Alert: {$a_player} {$a_label} {$a_line}";
-        $body    = "<h2 style='margin:0 0 8px;font-size:1.1rem;font-weight:700;color:#f0f2f7;'>Odds Alert Triggered</h2>
+        $subject = $price_hit ? "Odds Alert: {$a_player} {$a_label} {$a_line}" : "Line moved: {$a_player} {$a_label} {$alert['base_line']} → {$moved_to}";
+        $rows    = "<tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Player</td><td style='padding:6px 0;font-weight:600;'>{$a_player}</td></tr>
+              <tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Prop</td><td style='padding:6px 0;'>{$a_label} {$a_line} (" . ucfirst( $a_direction ) . ")</td></tr>";
+        if ( $moved_to !== null ) {
+            $rows .= "<tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Main line</td><td style='padding:6px 0;color:#f5b83d;font-weight:700;'>{$alert['base_line']} → {$moved_to}</td></tr>";
+        }
+        if ( $best_odds !== null ) {
+            $rows .= "<tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Best Odds</td><td style='padding:6px 0;color:#2e7cf6;font-weight:700;'>{$odds_display} @ {$book_display}</td></tr>";
+        }
+        $rows .= "<tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Your Target</td><td style='padding:6px 0;'>{$target_display} or better</td></tr>";
+        $body = "<h2 style='margin:0 0 8px;font-size:1.1rem;font-weight:700;color:#f0f2f7;'>" . ( $price_hit ? 'Odds Alert Triggered' : 'The line moved' ) . "</h2>
             <p style='margin:0 0 16px;color:rgba(240,242,247,0.6);font-size:0.875rem;'>{$a_matchup}</p>
-            <table style='width:100%;border-collapse:collapse;font-size:0.9rem;'>
-              <tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Player</td><td style='padding:6px 0;font-weight:600;'>{$a_player}</td></tr>
-              <tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Prop</td><td style='padding:6px 0;'>{$a_label} {$a_line} (" . ucfirst( $a_direction ) . ")</td></tr>
-              <tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Best Odds</td><td style='padding:6px 0;color:#2e7cf6;font-weight:700;'>{$odds_display} @ {$book_display}</td></tr>
-              <tr><td style='padding:6px 0;color:rgba(240,242,247,0.5);'>Your Target</td><td style='padding:6px 0;'>{$target_display} or better</td></tr>
-            </table>
-            <a href='" . esc_url( home_url( '/props/' ) ) . "' style='display:inline-block;margin-top:20px;padding:10px 20px;background:#2e7cf6;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;font-size:0.9rem;'>View Props &rarr;</a>";
+            <table style='width:100%;border-collapse:collapse;font-size:0.9rem;'>{$rows}</table>
+            <a href='" . esc_url( $link ) . "' style='display:inline-block;margin-top:20px;padding:10px 20px;background:#2e7cf6;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;font-size:0.9rem;'>{$link_label} &rarr;</a>";
 
         // Mark triggered so it only fires once.
         $wpdb->update( $alerts_table, [ 'triggered' => 1 ], [ 'id' => (int) $alert['id'] ] );
@@ -10158,8 +10178,10 @@ function statsight_notif_check_prop_alerts( int $user_id, array $payloads ): voi
             $push_sent_this_run += statsight_send_push_to_user(
                 $user_id,
                 $subject,
-                "{$a_player} {$a_label} {$a_line} hit {$odds_display} @ {$book_display} — your target was {$target_display}",
-                home_url( '/props/' )
+                $price_hit
+                    ? "{$a_player} {$a_label} {$a_line} hit {$odds_display} @ {$book_display} — your target was {$target_display}"
+                    : "{$a_player} {$a_label}: the main line moved from {$alert['base_line']} to {$moved_to}",
+                $link
             );
         }
     }
@@ -11303,3 +11325,4 @@ require_once __DIR__ . '/inc/ai-analysis.php';
 
 // Props → Arbitrage: arb ages, in-progress hedges, the page's alert switch.
 require_once __DIR__ . '/inc/arbitrage.php';
+require_once __DIR__ . '/inc/watchlist.php';
