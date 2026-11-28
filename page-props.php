@@ -153,6 +153,7 @@ var statsightAjax = {
     homeUrl:      <?php echo wp_json_encode( home_url( '/#pricing' ) ); ?>,
     loginUrl:     <?php echo wp_json_encode( wp_login_url( get_permalink() ) ); ?>,
     watchlistUrl: <?php echo wp_json_encode( get_permalink( get_page_by_path( 'watchlist' ) ) ); ?>,
+    accountUrl:   <?php echo wp_json_encode( ( function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'myaccount' ) : home_url( '/my-account/' ) ) . '#alerts' ); ?>,
     activeBooks:  <?php echo wp_json_encode( $active_books ); ?>
 };
 
@@ -2615,6 +2616,384 @@ function fmtGameWhen(eventId, iso) {
             </div>`;
     }
 
+    // ── Arbitrage ──────────────────────────────────────────────────────────
+    // Two-way arbs (Over at one book, Under at another) as executable plans: stakes for the user's total, profit in
+    // dollars, how long the arb has stood, links to each book, and a placed → hedge flow that re-checks the other leg.
+
+    /** Sportsbook sites (licensed US books). The odds feed has no bet-slip links, so prices open the book's site. */
+    const ARB_BOOK_URLS = {
+        fanduel: 'https://sportsbook.fanduel.com/', draftkings: 'https://sportsbook.draftkings.com/', betmgm: 'https://sports.betmgm.com/',
+        williamhill_us: 'https://sportsbook.caesars.com/', caesars: 'https://sportsbook.caesars.com/', bet365: 'https://www.bet365.com/',
+        fanatics: 'https://sportsbook.fanatics.com/', espnbet: 'https://thescore.bet/', betrivers: 'https://www.betrivers.com/',
+        hardrockbet: 'https://app.hardrock.bet/', ballybet: 'https://www.ballybet.com/', betparx: 'https://www.betparx.com/',
+        fliff: 'https://www.getfliff.com/', circasports: 'https://www.circasports.com/', superbook: 'https://www.superbook.com/',
+    };
+    const ARB_PREFS_KEY = 'xs_arb_prefs';
+    const ARB = {
+        prefs: (function () {
+            const d = { stake: 100, round: true, min: 0, fresh: false, sort: 'profit', excl: {} };
+            try { return Object.assign(d, JSON.parse(localStorage.getItem(ARB_PREFS_KEY) || '{}')); } catch (e) { return d; }
+        })(),
+        progress: null,        // arb key => in-progress record (server-saved per user)
+        data: {},              // sport => all-props payload
+        ages: {},              // arb key + prices => minutes found
+        q: '',
+        pop: null,             // 'books' | 'sort' | 'alert'
+        alert: null,           // server alert state
+        checked: {},           // arb key => time the hedge leg was last re-checked
+    };
+    const arbSavePrefs = () => { try { localStorage.setItem(ARB_PREFS_KEY, JSON.stringify(ARB.prefs)); } catch (e) { /* private mode */ } };
+    let arbProgressTimer = null;
+    function arbSaveProgress() {
+        clearTimeout(arbProgressTimer);
+        arbProgressTimer = setTimeout(function () {
+            fetch(statsightAjax.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ action: 'statsight_arb_progress', nonce: statsightAjax.nonce, progress: JSON.stringify(ARB.progress || {}) }) });
+        }, 400);
+    }
+
+    const arbIp  = o => o < 0 ? -o / (-o + 100) : 100 / (o + 100);
+    const arbDec = o => o > 0 ? 1 + o / 100 : 1 + 100 / -o;
+    const arbUsd = v => '$' + Math.abs(v).toFixed(2);
+    const arbMoney = (v, whole) => whole ? '$' + Math.round(v) : arbUsd(v);
+    const arbSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + arbUsd(v);
+    const arbMobile = window.matchMedia('(max-width: 719px)');
+
+    /** A book's price for one side of a prop line in an all-props payload (null when it no longer offers it). */
+    function arbPriceAt(data, p, book, side) {
+        const lines = data?.[p.event]?.markets?.[p.market]?.[p.player];
+        if (!lines) return null;
+        const k = Object.keys(lines).find(x => x === p.line || parseFloat(x) === parseFloat(p.line));
+        const v = k ? lines[k]?.[book]?.[side] : null;
+        return v == null ? null : v;
+    }
+
+    /** Every two-way arb in a sport's payload across the given books, deduplicated, keyed event|market|player|line. */
+    function arbCompute(sportKey, allProps, books) {
+        const out = [], seen = new Set();
+        Object.entries(allProps || {}).forEach(function ([eventId, ev]) {
+            if (isEventEnded(sportKey, eventId)) return;
+            const bkList = Object.keys(ev.books || {}).filter(bk => books(bk));
+            Object.entries(ev.markets || {}).forEach(function ([marketKey, byPlayer]) {
+                Object.entries(byPlayer).forEach(function ([player, byLine]) {
+                    Object.entries(byLine).forEach(function ([line, bkData]) {
+                        let o = null, u = null;
+                        bkList.forEach(function (bk) {
+                            const e = bkData[bk];
+                            if (!e) return;
+                            if (e.over != null && (!o || oddsScore(e.over) > oddsScore(o.odds))) o = { odds: e.over, bk };
+                            if (e.under != null && (!u || oddsScore(e.under) > oddsScore(u.odds))) u = { odds: e.under, bk };
+                        });
+                        if (!o || !u || o.bk === u.bk) return;
+                        const a = arbIp(o.odds), b = arbIp(u.odds), sum = a + b;
+                        // Lopsided pairs (+800 vs -310) are books pricing different things, not an arb.
+                        if (sum >= 1 || a < 0.05 || b < 0.05) return;
+                        const dup = [eventId, player, line, o.bk, o.odds, u.bk, u.odds].join('|');
+                        if (seen.has(dup)) return;
+                        seen.add(dup);
+                        out.push({
+                            key: [eventId, marketKey, player, line].join('|'), sport: sportKey, event: eventId, market: marketKey,
+                            label: fmtMarket(marketKey), player, line, matchup: ev.matchup || '', when: fmtGameWhen(eventId, ev.game_time),
+                            gameTime: ev.game_time || '', odds: [o.odds, u.odds], books: [o.bk, u.bk], sum, pct: (1 / sum - 1) * 100,
+                        });
+                    });
+                });
+            });
+        });
+        return out;
+    }
+
+    /** Stakes for a total T split so both legs return the same, rounded to whole dollars when asked and still profitable. */
+    function arbStakes(odds, T, round) {
+        const a = arbIp(odds[0]), b = arbIp(odds[1]), sum = a + b;
+        let st = [T * a / sum, T * b / sum], exact = false;
+        if (round) {
+            const TT = Math.round(T);
+            let best = null;
+            for (const x of [Math.floor(st[0]), Math.ceil(st[0])]) {
+                const y = TT - x;
+                if (x < 1 || y < 1) continue;
+                const p = Math.min(x * arbDec(odds[0]), y * arbDec(odds[1])) - x - y;
+                if (!best || p > best[2]) best = [x, y, p];
+            }
+            if (best && best[2] > 0.005) st = [best[0], best[1]]; else exact = true;
+        }
+        return { st, exact: !round || exact, whole: round && !exact };
+    }
+
+    /** One row's plan: stakes, profit, state of an in-progress hedge, and the status line. */
+    function arbRow(arb, liveData) {
+        const P = ARB.prefs, T = Math.max(1, P.stake || 0);
+        const prog = ARB.progress?.[arb.key];
+        const row = { ...arb, prog };
+        if (!prog) {
+            const s = arbStakes(arb.odds, T, P.round);
+            row.stakes = s.st; row.whole = s.whole; row.exact = s.exact && P.round;
+            row.cur = arb.odds.slice(); row.odds0 = arb.odds.slice();
+            const profit = Math.min(s.st[0] * arbDec(arb.odds[0]), s.st[1] * arbDec(arb.odds[1])) - s.st[0] - s.st[1];
+            row.profit = Math.abs(profit) < 0.005 ? 0 : profit;
+            return row;
+        }
+        const placed = prog.placed, other = 1 - placed;
+        row.books = prog.books; row.odds0 = prog.odds.slice(); row.whole = prog.stakes.every(v => Math.round(v) === v);
+        row.cur = prog.odds.slice();
+        let st = prog.stakes.slice();
+        if (prog.done) {
+            row.profit = Math.min(st[0] * arbDec(row.cur[0]), st[1] * arbDec(row.cur[1])) - st[0] - st[1];
+        } else {
+            const now = arbPriceAt(liveData, prog, prog.books[other], other ? 'under' : 'over');
+            row.gone = now == null;
+            if (!row.gone) row.cur[other] = now;
+            const ret = st[placed] * arbDec(prog.odds[placed]);
+            let h = ret / arbDec(row.cur[other]);
+            if (row.whole) {
+                const f = Math.floor(h), c = Math.ceil(h);
+                const pf = Math.min(ret, f * arbDec(row.cur[other])) - st[placed] - f, pc = Math.min(ret, c * arbDec(row.cur[other])) - st[placed] - c;
+                h = pf >= pc ? f : c;
+            }
+            st[other] = h;
+            row.profit = row.gone ? null : Math.min(ret, h * arbDec(row.cur[other])) - st[placed] - h;
+        }
+        if (row.profit != null && Math.abs(row.profit) < 0.005) row.profit = 0;
+        row.stakes = st;
+        row.closed = !prog.done && (row.gone || row.profit < 0);
+        return row;
+    }
+
+    function arbStatus(r) {
+        if (!r.prog) return null;
+        const other = 1 - r.prog.placed, bk = fmtBook(r.books[other]);
+        if (r.prog.done) return { cls: 'is-done', text: `Both legs placed — ${arbUsd(r.profit)} locked in.` };
+        if (r.gone) return { cls: 'is-closed', text: `${bk} no longer offers the ${other ? 'Under' : 'Over'} at this line. Check the book, or hedge at another line.` };
+        if (r.closed) return { cls: 'is-closed', text: `Arb closed — ${bk} moved. Hedging now at ${fmtOdds(r.cur[other])} limits your loss to ${arbUsd(r.profit)}; or wait for the price to come back.` };
+        const moved = r.cur[other] !== r.odds0[other];
+        const when = ARB.checked[r.key] ? 'just now' : 'when the odds last refreshed';
+        return { cls: 'is-live', text: `Leg ${r.prog.placed + 1} placed. Re-checked ${bk} ${when}${moved ? ' — odds moved, hedge recalculated.' : ' — still good.'} Bet ${arbMoney(r.stakes[other], r.whole)} to lock ${arbUsd(r.profit)}.` };
+    }
+
+    function arbAgeHtml(min) {
+        if (min == null) return '<span class="arbx-age">—</span>';
+        const cls = min <= 3 ? 'is-new' : min >= 10 ? 'is-old' : '';
+        const txt = min < 60 ? min + 'm' : Math.round(min / 60) + 'h';
+        return `<span class="arbx-age ${cls}">${txt}</span>`;
+    }
+    function arbVerify(r) {
+        if (r.prog) return '';
+        const why = [];
+        if (r.pct >= 4) why.push('Unusually large arb — often a stale line or different rules at one book.');
+        if (r.age != null && r.age >= 10) why.push(`Found ${r.age} min ago — the price may have moved.`);
+        return why.join(' ');
+    }
+
+    function arbLegHtml(r, i) {
+        const p = r.prog, placedLeg = p && (p.placed === i || p.done), hedge = p && !p.done && p.placed !== i;
+        const bk = r.books[i], url = ARB_BOOK_URLS[bk];
+        const odds = r.cur[i], moved = hedge && r.odds0[i] !== odds && !r.gone;
+        const tag = placedLeg ? 'PLACED' : hedge ? 'HEDGE' : 'BET';
+        const state = placedLeg ? 'is-placed' : hedge ? (r.closed ? 'is-hedge is-closed' : 'is-hedge') : '';
+        const ret = r.stakes[i] * arbDec(odds);
+        const ck = `<button type="button" class="arbx-ck" data-arb-place="${escHtml(r.key)}" data-leg="${i}" aria-pressed="${!!placedLeg}"
+            title="${placedLeg ? 'Placed — tap to undo' : hedge ? 'Tick once the hedge is placed' : 'Tick once this bet is placed'}">${placedLeg ? '✓' : ''}</button>`;
+        const inner = `<span class="arbx-leg__l">
+                <span class="arbx-leg__odds">${moved ? `<s>${escHtml(fmtOdds(r.odds0[i]))}</s>` : ''}<b>${escHtml(r.gone && hedge ? '—' : fmtOdds(odds))}</b></span>
+                <span class="arbx-leg__bk">${arbMobile.matches ? (i ? 'Under' : 'Over') + ' · ' : ''}${escHtml(fmtBook(bk))}${url ? '' : '<em> · not linked</em>'}</span>
+            </span>
+            <span class="arbx-leg__r"><span class="arbx-leg__tag">${tag}</span><span class="arbx-leg__stake">${escHtml(arbMoney(r.stakes[i], r.whole))}</span></span>`;
+        const tip = (url ? `Opens ${fmtBook(bk)} — find the player there` : `${fmtBook(bk)} isn't linked from xstatiq — place this one in their app`) + ` · returns ${arbUsd(ret)}`;
+        return `<div class="arbx-leg ${state}">${ck}${url
+            ? `<a class="arbx-leg__link" href="${escHtml(url)}" target="_blank" rel="noopener" title="${escHtml(tip)}">${inner}</a>`
+            : `<span class="arbx-leg__link is-unlinked" title="${escHtml(tip)}">${inner}</span>`}</div>`;
+    }
+
+    function arbProfitHtml(r) {
+        const cls = r.profit == null ? 'is-zero' : r.profit > 0 ? 'is-pos' : r.profit < 0 ? 'is-neg' : 'is-zero';
+        const exactTip = r.exact ? ' title="Can\'t round to $1 at this stake without losing the profit — exact amounts shown."' : '';
+        return `<b class="arbx-profit ${cls}">${r.profit == null ? '—' : r.profit === 0 ? '$0.00' : escHtml(arbSigned(r.profit))}</b>
+            <span class="arbx-pct"${exactTip}>+${r.pct.toFixed(2)}%${r.exact ? ' · exact' : ''}</span>`;
+    }
+
+    function arbRowHtml(r, grouped) {
+        const status = arbStatus(r), verify = arbVerify(r);
+        const propUrl = `?${new URLSearchParams({ sport: r.sport, event: r.event, market: r.market, player: r.player })}`;
+        const line = String(r.line).replace(/\.0$/, '');
+        if (arbMobile.matches) {
+            return `<article class="arbx-card${r.prog ? ' is-progress' : ''}">
+                <div class="arbx-card__top">
+                    <div class="arbx-card__prop"><a class="arbx-name" href="${escHtml(propUrl)}">${escHtml(r.player)}</a><span class="arbx-mkt">${escHtml(r.label)} <b>${escHtml(line)}</b></span><span class="arbx-sub">${escHtml(r.matchup)}${r.when ? ' · ' + escHtml(r.when) : ''}</span></div>
+                    <div class="arbx-card__profit">${arbProfitHtml(r)}<span class="arbx-card__age">${arbAgeHtml(r.age)}</span></div>
+                </div>
+                <div class="arbx-card__legs">${arbLegHtml(r, 0)}${arbLegHtml(r, 1)}</div>
+                ${status ? `<div class="arbx-status ${status.cls}">${escHtml(status.text)}</div>` : '<div class="arbx-card__hint">Tap a price to open the book · tick ○ once placed</div>'}
+                ${verify ? `<div class="arbx-card__verify">Verify: ${escHtml(verify)}</div>` : ''}
+            </article>`;
+        }
+        return `<div class="arbx-tr${r.prog ? ' is-progress' : ''}">
+            <div class="arbx-grid arbx-tr__main">
+                <div class="arbx-prop"><div class="arbx-prop__l1"><a class="arbx-name" href="${escHtml(propUrl)}">${escHtml(r.player)}</a><span class="arbx-mkt">${escHtml(r.label)} <b>${escHtml(line)}</b></span></div>
+                    <div class="arbx-sub">${grouped ? '' : escHtml(r.matchup) + ' · '}${escHtml(r.when || '')}</div></div>
+                ${arbLegHtml(r, 0)}${arbLegHtml(r, 1)}
+                <div class="arbx-profitcell">${arbProfitHtml(r)}</div>
+                <div class="arbx-found">${arbAgeHtml(r.age)}${verify ? `<span class="arbx-verify" title="${escHtml(verify)}">VERIFY</span>` : ''}</div>
+            </div>
+            ${status ? `<div class="arbx-status ${status.cls}"><i></i>${escHtml(status.text)}</div>` : ''}
+        </div>`;
+    }
+
+    function arbSeg(key, opts) {
+        return opts.map(([v, l]) => `<button type="button" class="${ARB.prefs[key] === v ? 'is-on' : ''}" data-arb-set="${key}" data-val="${v}">${l}</button>`).join('');
+    }
+
+    /** Draws the dynamic parts of the view (controls state, tray, list). */
+    function arbDraw(container, sportKey) {
+        const P = ARB.prefs, all = container._arbs || [], liveOf = sp => ARB.data[sp];
+        const data = liveOf(sportKey);
+        // Book exposure: how many arbs each book is in (before exclusions).
+        const counts = {};
+        all.forEach(a => a.books.forEach(b => { counts[b] = (counts[b] || 0) + 1; }));
+        const included = bk => !P.excl[bk];
+        const visibleArbs = Object.keys(P.excl).some(k => P.excl[k])
+            ? arbCompute(sportKey, data, bk => (!statsightAjax.activeBooks || statsightAjax.activeBooks.includes(bk)) && included(bk)) : all;
+
+        // In-progress arbs always show (synthesized from the saved record when the arb itself is gone).
+        const byKey = new Map(visibleArbs.map(a => [a.key, a]));
+        Object.entries(ARB.progress || {}).forEach(([key, p]) => {
+            if (p.sport !== sportKey || p.done || byKey.has(key)) return;
+            byKey.set(key, { key, sport: p.sport, event: p.event, market: p.market, label: p.label, player: p.player, line: p.line,
+                matchup: p.matchup, when: p.when, odds: p.odds, books: p.books, pct: (1 / (arbIp(p.odds[0]) + arbIp(p.odds[1])) - 1) * 100 });
+        });
+        const q = ARB.q.trim().toLowerCase();
+        let rows = [...byKey.values()].map(a => {
+            const r = arbRow(a, data);
+            r.age = ARB.ages[a.key + '|' + a.books.join('|') + '|' + a.odds.join('|')] ?? null;
+            return r;
+        }).filter(r => r.prog || ((!q || (r.player + ' ' + r.matchup + ' ' + r.label).toLowerCase().includes(q)) && r.pct >= P.min && (!P.fresh || (r.age != null && r.age < 10))));
+        rows.sort((a, b) => P.sort === 'new' ? (a.age ?? 1e9) - (b.age ?? 1e9) : b.pct - a.pct);
+
+        // Controls state
+        const nBooks = Object.keys(counts).length, nEx = Object.keys(counts).filter(b => P.excl[b]).length;
+        container.querySelector('[data-arb-books-label]').textContent = nEx ? `${nBooks - nEx}/${nBooks}` : `All ${nBooks}`;
+        container.querySelector('[data-arb-heavy]').hidden = !Object.entries(counts).some(([b, n]) => n >= 5 && !P.excl[b]);
+        container.querySelector('[data-arb-pop-btn="books"]').classList.toggle('is-active', ARB.pop === 'books' || nEx > 0);
+        container.querySelector('[data-arb-sort-label]').textContent = { profit: 'Profit', new: 'Newest', game: 'By game' }[P.sort];
+        container.querySelector('[data-arb-count]').textContent = rows.length;
+        container.querySelector('[data-arb-mins]').innerHTML = arbSeg('min', [[0, 'Any'], [1, '1%+'], [2, '2%+']]);
+        const fresh = container.querySelector('[data-arb-fresh]');
+        fresh.classList.toggle('is-on', P.fresh);
+        fresh.setAttribute('aria-pressed', String(P.fresh));
+        container.querySelector('[data-arb-round]').setAttribute('aria-checked', String(P.round));
+        container.querySelectorAll('[data-arb-pop]').forEach(el => { el.hidden = el.dataset.arbPop !== ARB.pop; });
+        container.querySelectorAll('[data-arb-pop-btn]').forEach(el => el.setAttribute('aria-expanded', String(el.dataset.arbPopBtn === ARB.pop)));
+        if (ARB.pop === 'books') {
+            container.querySelector('[data-arb-pop="books"] .arbx-pop__list').innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([bk, n]) =>
+                `<button type="button" class="arbx-bookopt${P.excl[bk] ? ' is-off' : ''}" data-arb-excl="${escHtml(bk)}" role="menuitemcheckbox" aria-checked="${!P.excl[bk]}">
+                    <span class="arbx-check">${P.excl[bk] ? '' : '✓'}</span><span class="arbx-bookopt__name">${escHtml(fmtBook(bk))}</span><span class="arbx-bookopt__n${n >= 5 ? ' is-heavy' : ''}">${n}</span></button>`).join('')
+                || '<p class="arbx-pop__help">No arbs right now.</p>';
+        }
+        if (ARB.pop === 'sort') {
+            container.querySelector('[data-arb-pop="sort"]').innerHTML = [['profit', 'Profit', 'Biggest arb first'], ['new', 'Newest', 'Most recently found first'], ['game', 'By game', 'Grouped, see book overlap per game']]
+                .map(([v, l, d]) => `<button type="button" class="arbx-menuopt${P.sort === v ? ' is-on' : ''}" data-arb-sort="${v}"><b>${l}</b><span>${d}</span></button>`).join('');
+        }
+        arbDrawAlert(container);
+
+        // Tray: every sport's hedges still to place, whatever the filters.
+        const tray = Object.entries(ARB.progress || {}).filter(([, p]) => !p.done).map(([key, p]) => {
+            const r = arbRow({ key, sport: p.sport, event: p.event, market: p.market, label: p.label, player: p.player, line: p.line, matchup: p.matchup, when: p.when, odds: p.odds, books: p.books, pct: 0 }, liveOf(p.sport));
+            const o = 1 - p.placed, bk = fmtBook(p.books[o]), url = ARB_BOOK_URLS[p.books[o]];
+            const msg = r.gone ? `${bk} no longer offers this line — check the book.` : r.closed ? `Arb closed at ${bk} — hedge to cap the loss, or wait.`
+                : `Hedge: ${o ? 'Under' : 'Over'} ${fmtOdds(r.cur[o])} at ${bk} · bet ${arbMoney(r.stakes[o], r.whole)}`;
+            return `<div class="arbx-tray__item">
+                <div class="arbx-tray__text"><span class="arbx-tray__name">${escHtml(p.player)} <span>${escHtml(p.label)} <b>${escHtml(String(p.line).replace(/\.0$/, ''))}</b></span></span>
+                    <span class="arbx-tray__msg${r.closed ? ' is-closed' : ''}">${escHtml(msg)}</span></div>
+                <b class="arbx-profit ${r.profit == null ? 'is-zero' : r.profit > 0 ? 'is-pos' : r.profit < 0 ? 'is-neg' : 'is-zero'}">${r.profit == null ? '—' : escHtml(arbSigned(r.profit))}</b>
+                ${url ? `<a class="arbx-btn" href="${escHtml(url)}" target="_blank" rel="noopener">Open ${escHtml(bk)} ›</a>` : `<span class="arbx-tray__nolink">${escHtml(bk)} · not linked</span>`}
+                <button type="button" class="arbx-link" data-arb-hedged="${escHtml(key)}">Mark hedged</button>
+            </div>`;
+        });
+        const trayEl = container.querySelector('[data-arb-tray]');
+        trayEl.hidden = !tray.length;
+        trayEl.innerHTML = tray.length ? `<div class="arbx-tray__head"><i></i>IN PROGRESS · ${tray.length}<span>Saved until both legs are placed</span></div>${tray.join('')}` : '';
+
+        // List
+        const list = container.querySelector('[data-arb-list]');
+        if (!rows.length) {
+            list.innerHTML = all.length || Object.keys(data || {}).length
+                ? '<div class="arbx-empty"><b>No arbs match these filters</b><span>Try Any profit, turn off Fresh only, or include more books.</span></div>'
+                : '<div class="arbx-empty"><b>No arbitrage right now</b><span>An arb appears when the best Over at one book and the best Under at another add up to under 100%. They close fast — check back often.</span></div>';
+            return;
+        }
+        let groups = [{ head: null, rows }];
+        if (P.sort === 'game') {
+            const m = new Map();
+            rows.forEach(r => { if (!m.has(r.event)) m.set(r.event, []); m.get(r.event).push(r); });
+            groups = [...m.values()].map(rs => ({ head: rs[0], rows: rs, sum: rs.reduce((s, r) => s + (r.profit || 0), 0) })).sort((a, b) => b.sum - a.sum);
+        }
+        const groupHead = g => g.head ? (arbMobile.matches
+            ? `<div class="arbx-ghead"><b>${escHtml(g.head.matchup)}</b><span class="arbx-ghead__sum">+${escHtml(arbUsd(g.sum))}</span></div>`
+            : `<div class="arbx-ghead"><b>${escHtml(g.head.matchup)}</b><span>${escHtml(g.head.when || '')} · ${g.rows.length} arb${g.rows.length === 1 ? '' : 's'}</span><span class="arbx-ghead__sum">+${escHtml(arbUsd(g.sum))}</span></div>`) : '';
+        const body = groups.map(g => groupHead(g) + g.rows.map(r => arbRowHtml(r, !!g.head)).join('')).join('');
+        list.innerHTML = arbMobile.matches ? `<div class="arbx-cards">${body}</div>`
+            : `<div class="arbx-table"><div class="arbx-table__in"><div class="arbx-grid arbx-thead"><span>PROP</span><span>OVER</span><span>UNDER</span><span>PROFIT ▾</span><span>FOUND</span></div>${body}</div></div>
+               <p class="arbx-hint">Tap a price to open the book · tick <i class="arbx-ckdemo"></i> once a bet is placed and we'll re-check the other side.</p>`;
+    }
+
+    function arbDrawAlert(container) {
+        const btn = container.querySelector('[data-arb-pop-btn="alert"]'), a = ARB.alert;
+        btn.classList.toggle('is-on', !!a?.on);
+        btn.querySelector('span:last-child').textContent = a?.on ? `Alerts on · ${a.min}%+` : 'Alert me';
+        if (ARB.pop !== 'alert') return;
+        const pop = container.querySelector('[data-arb-pop="alert"]');
+        if (!a) { pop.innerHTML = '<p class="arbx-pop__help">Loading…</p>'; return; }
+        const seg = (key, opts) => opts.map(([v, l]) => `<button type="button" class="${a.draft[key] === v ? 'is-on' : ''}" data-arb-alert-set="${key}" data-val="${v}">${l}</button>`).join('');
+        const needPush = a.draft.channel !== 'email' && !a.has_push;
+        pop.innerHTML = `
+            <div class="arbx-pop__title"><b>New arb alerts</b><span>We'll ping you when a matching arb appears at your books.</span></div>
+            <div class="arbx-fgroup"><span class="arbx-flabel">MIN PROFIT</span><div class="arbx-seg">${seg('min', [[1, '1%+'], [2, '2%+'], [3, '3%+']])}</div></div>
+            <div class="arbx-fgroup"><span class="arbx-flabel">SEND TO</span><div class="arbx-seg">${seg('channel', [['push', 'Push'], ['email', 'Email'], ['both', 'Both']])}</div></div>
+            ${needPush ? `<p class="arbx-pop__warn">Push isn't set up on any of your devices yet. Turn it on under <a href="${escHtml(statsightAjax.accountUrl || '/my-account/')}">Account → Alerts</a>, or choose Email.</p>` : ''}
+            <p class="arbx-pop__ctx">Sports: <b>All</b> · Books: <b>${a.books ? 'My books (' + a.books + ')' : 'All books'}</b></p>
+            <div class="arbx-pop__foot">${a.on ? '<button type="button" class="arbx-link is-danger" data-arb-alert-off>Turn off</button>' : '<span></span>'}
+                <button type="button" class="arbx-btn" data-arb-alert-save>${a.on ? 'Update' : 'Turn on alerts'}</button></div>`;
+    }
+
+    function arbAlertCall(params) {
+        return fetch(statsightAjax.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ action: 'statsight_arb_alert', nonce: statsightAjax.nonce, ...params }) })
+            .then(r => r.json()).then(j => { if (j.success) ARB.alert = { ...j.data, draft: { min: j.data.min, channel: j.data.channel } }; });
+    }
+
+    /** Fetches every sport the view needs (this one plus any with hedges in progress), then the arbs' ages. */
+    function arbLoad(container, sportKey) {
+        const sports = new Set([sportKey]);
+        Object.values(ARB.progress || {}).forEach(p => { if (!p.done && p.sport) sports.add(p.sport); });
+        return Promise.all([...sports].map(sp => fetch(`${statsightAjax.url}?${new URLSearchParams({ action: 'statsight_get_all_props', nonce: statsightAjax.nonce, sport: sp })}`)
+            .then(r => r.json()).then(j => { if (j.success) ARB.data[sp] = j.data; }).catch(() => {})))
+            .then(function () {
+                const active = bk => !statsightAjax.activeBooks || statsightAjax.activeBooks.includes(bk);
+                container._arbs = arbCompute(sportKey, ARB.data[sportKey], active);
+                Object.entries(ARB.progress || {}).forEach(([k, p]) => { if (!p.done && sports.has(p.sport)) ARB.checked[k] = Date.now(); });
+                // Arb count on the view switcher (green when there are any)
+                const btn = container.closest('.league-panel')?.querySelector('.panel-view-btn[data-view="arb"]');
+                if (btn) {
+                    btn.querySelector('.arb-count-badge')?.remove();
+                    const badge = document.createElement('span');
+                    badge.className = 'arb-count-badge' + (container._arbs.length ? '' : ' arb-count-badge--empty');
+                    badge.textContent = container._arbs.length;
+                    btn.appendChild(badge);
+                }
+                arbDraw(container, sportKey);
+                const need = container._arbs.filter(a => !((a.key + '|' + a.books.join('|') + '|' + a.odds.join('|')) in ARB.ages));
+                if (!need.length) return;
+                return fetch(statsightAjax.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ action: 'statsight_arb_ages', nonce: statsightAjax.nonce,
+                        arbs: JSON.stringify(need.map(a => ({ e: a.event, m: a.market, p: a.player, l: a.line, ob: a.books[0], oo: a.odds[0], ub: a.books[1], uo: a.odds[1] }))) }) })
+                    .then(r => r.json()).then(function (j) {
+                        if (!j.success) return;
+                        need.forEach((a, i) => { ARB.ages[a.key + '|' + a.books.join('|') + '|' + a.odds.join('|')] = j.data[i]; });
+                        arbDraw(container, sportKey);
+                    });
+            });
+    }
+
     function renderArbView(panel, sportKey) {
         const container = panel.querySelector('.panel-arb-view');
         if (!container) return;
@@ -2630,251 +3009,139 @@ function fmtGameWhen(eventId, iso) {
             return;
         }
 
-        container.innerHTML = '<div class="empty-state empty-state--loading"><p class="empty-state__title">Scanning for arbitrage bets&hellip;</p></div>';
-
-        const params = new URLSearchParams({
-            action: 'statsight_get_all_props',
-            nonce:  statsightAjax.nonce,
-            sport:  sportKey,
-        });
-
-        fetch(`${statsightAjax.url}?${params}`)
-            .then(r => r.json())
-            .then(function (json) {
-                if (!json.success) throw new Error(json.data?.message || 'Request failed');
-                buildArbTable(container, json.data);
-            })
-            .catch(function (err) {
-                container.innerHTML = `<p class="arb-empty__title" style="padding:1rem">Failed to load props: ${escHtml(err.message)}</p>`;
-            });
-    }
-
-    function buildArbTable(container, allProps) {
-        const arbs = [];
-        const sportKey = container.closest('.league-panel')?.dataset.sportKey ?? '';
-
-        Object.entries(allProps).forEach(function ([eventId, eventData]) {
-            if (isEventEnded(sportKey, eventId)) return;
-            const matchup        = eventData.matchup || '';
-            const gameWhen       = fmtGameWhen(eventId, eventData.game_time);
-            const books          = eventData.books   || {};
-            const allBkList      = Object.keys(books);
-            const activeBooks    = statsightAjax.activeBooks;
-            const filteredBkList = activeBooks ? allBkList.filter(bk => activeBooks.includes(bk)) : allBkList;
-            const bkList         = filteredBkList.length > 0 ? filteredBkList : allBkList;
-
-            Object.entries(eventData.markets || {}).forEach(function ([marketKey, byPlayer]) {
-                const marketLabel = fmtMarket(marketKey);
-
-                Object.entries(byPlayer).forEach(function ([player, byLine]) {
-                    Object.entries(byLine).forEach(function ([lineVal, bkData]) {
-                        let bestOverOdds  = null, bestOverBk  = null, bestOverScore  = -Infinity;
-                        let bestUnderOdds = null, bestUnderBk = null, bestUnderScore = -Infinity;
-
-                        bkList.forEach(function (bk) {
-                            const entry = bkData[bk];
-                            if (!entry) return;
-                            if (entry.over != null) {
-                                const s = oddsScore(entry.over);
-                                if (s > bestOverScore)  { bestOverScore  = s; bestOverOdds  = entry.over;  bestOverBk  = bk; }
-                            }
-                            if (entry.under != null) {
-                                const s = oddsScore(entry.under);
-                                if (s > bestUnderScore) { bestUnderScore = s; bestUnderOdds = entry.under; bestUnderBk = bk; }
-                            }
-                        });
-
-                        if (bestOverOdds === null || bestUnderOdds === null) return;
-
-                        const overImpl  = americanToImplied(bestOverOdds);
-                        const underImpl = americanToImplied(bestUnderOdds);
-                        const combined  = overImpl + underImpl;
-                        if (combined >= 1) return;
-
-                        // Require each side to be at least 5% implied probability.
-                        // This filters out lopsided cases (e.g. +800 over vs -310 under)
-                        // where the books are pricing different outcomes, not a true arb.
-                        if (overImpl < 0.05 || underImpl < 0.05) return;
-
-                        // Compute true arb % using decimal odds stake sizing.
-                        const overDec  = bestOverOdds  >= 0 ? (bestOverOdds  / 100) + 1 : (100 / Math.abs(bestOverOdds))  + 1;
-                        const underDec = bestUnderOdds >= 0 ? (bestUnderOdds / 100) + 1 : (100 / Math.abs(bestUnderOdds)) + 1;
-                        const denom    = overDec + underDec;
-                        const oStake   = underDec / denom; // fraction of total on over
-                        const uStake   = overDec  / denom; // fraction of total on under
-                        const grossReturn = oStake * overDec; // = uStake * underDec
-                        const arbPct   = (grossReturn - 1) * 100; // profit as % of total staked
-
-                        arbs.push({
-                            player: player, marketLabel, marketKey, matchup, gameWhen, eventId,
-                            line: lineVal,
-                            overOdds: bestOverOdds, overBk: bestOverBk,
-                            underOdds: bestUnderOdds, underBk: bestUnderBk,
-                            overImpl, underImpl, combined,
-                            arbPct,
-                        });
-                    });
-                });
-            });
-        });
-
-        // Update the Arbitrage tab button with a count badge.
-        const panel = container.closest('.league-panel');
-        const arbBtn = panel?.querySelector('.panel-view-btn[data-view="arb"]');
-        if (arbBtn) {
-            arbBtn.querySelector('.arb-count-badge')?.remove();
-            const badge = document.createElement('span');
-            badge.className   = 'arb-count-badge' + (arbs.length === 0 ? ' arb-count-badge--empty' : '');
-            badge.textContent = arbs.length;
-            arbBtn.appendChild(badge);
-        }
-
-        if (arbs.length === 0) {
-            container.innerHTML = `
-                <div class="arb-empty">
-                    <p class="arb-empty__title">No arbitrage opportunities right now</p>
-                    <p class="arb-empty__sub">Arbitrage bets appear when the best over odds at one book + the best under odds at another imply less than 100% combined. They close fast — check back often.</p>
-                </div>`;
-            return;
-        }
-
-        // Deduplicate: if two markets have identical player/line/books/odds, keep only the first.
-        // This happens when the odds provider returns the same odds under different market keys.
-        const arbSeen = new Set();
-        const arbsDeduped = arbs.filter(function (a) {
-            const key = `${a.eventId}|${a.player}|${a.line}|${a.overBk}|${a.overOdds}|${a.underBk}|${a.underOdds}`;
-            if (arbSeen.has(key)) return false;
-            arbSeen.add(key);
-            return true;
-        });
-        arbs.length = 0;
-        arbsDeduped.forEach(a => arbs.push(a));
-
-        arbs.sort((a, b) => b.arbPct - a.arbPct);
-
-        const rows = arbs.map(function (a) {
-            const pct = a.arbPct.toFixed(2);
-            return `
-                <tr data-player="${escHtml(a.player)}" data-event-id="${escHtml(a.eventId)}" data-market="${escHtml(a.marketKey)}" class="arb-row">
-                    <td class="arb-col-player">${escHtml(a.player)}</td>
-                    <td class="arb-col-market">${escHtml(a.marketLabel)}</td>
-                    <td class="arb-col-matchup"><button class="matchup-link">${escHtml(a.matchup)}</button>${a.gameWhen ? `<span class="matchup-when">${escHtml(a.gameWhen)}</span>` : ''}</td>
-                    <td class="arb-col-line">${escHtml(a.line)}</td>
-                    <td class="arb-col-odds">
-                        <span class="arb-side arb-side--over">
-                            <span class="arb-side__label">Over</span>
-                            <span class="arb-side__odds">${fmtOdds(a.overOdds)}</span>
-                            <span class="arb-side__bk">${escHtml(fmtBook(a.overBk))}</span>
-                        </span>
-                        <span class="arb-side__sep">vs</span>
-                        <span class="arb-side arb-side--under">
-                            <span class="arb-side__label">Under</span>
-                            <span class="arb-side__odds">${fmtOdds(a.underOdds)}</span>
-                            <span class="arb-side__bk">${escHtml(fmtBook(a.underBk))}</span>
-                        </span>
-                    </td>
-                    <td class="arb-col-pct">+${pct}%</td>
-                    <td class="arb-col-calc">
-                        <button class="arb-calc-btn" aria-label="Calculate stakes">Calc</button>
-                    </td>
-                </tr>
-                <tr class="arb-calc-row" hidden>
-                    <td></td>
-                    <td colspan="6">
-                        <div class="arb-calc-wrap">
-                            <label class="arb-calc-label">Total stake
-                                <span class="arb-calc-currency">$</span><input
-                                    class="arb-stake-input"
-                                    type="number" min="1" value="100"
-                                    data-over-odds="${a.overOdds}"
-                                    data-under-odds="${a.underOdds}"
-                                >
-                            </label>
-                            <div class="arb-calc-result">
-                                <span class="arb-calc-over">Bet $<strong class="arb-over-amt">—</strong> Over @ ${fmtOdds(a.overOdds)} on <em>${escHtml(fmtBook(a.overBk))}</em></span>
-                                <span class="arb-calc-under">Bet $<strong class="arb-under-amt">—</strong> Under @ ${fmtOdds(a.underOdds)} on <em>${escHtml(fmtBook(a.underBk))}</em></span>
-                                <span class="arb-calc-profit">Guaranteed profit: $<strong class="arb-profit-amt">—</strong></span>
-                            </div>
-                        </div>
-                    </td>
-                </tr>`;
-        }).join('');
-
-        container.innerHTML = `
-            <div class="arb-view__table-wrap">
-                <table class="props-table arb-view__table">
-                    <thead>
-                        <tr>
-                            <th>Player</th>
-                            <th>Market</th>
-                            <th>Matchup</th>
-                            <th>Line</th>
-                            <th>Best Odds</th>
-                            <th>Arb %</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody>${rows}</tbody>
-                </table>
+        if (!container.dataset.wired) {
+            container.dataset.wired = '1';
+            const P = ARB.prefs;
+            container.innerHTML = `<div class="arbx">
+                <div class="arbx-head">
+                    <div class="arbx-head__text"><h2 class="arbx-title">Arbitrage</h2><p class="arbx-subtitle">Bet both sides at two books to lock in profit either way. Arbs close fast — act on fresh ones.</p></div>
+                    <div class="arbx-head__right">
+                        <label class="arbx-stake"><span class="arbx-stake__label">Total stake</span><span class="arbx-stake__box"><span>$</span><input type="number" min="1" step="1" inputmode="decimal" value="${escHtml(String(P.stake))}" data-arb-stake aria-label="Total stake in dollars"></span></label>
+                        <button type="button" class="arbx-switch" role="switch" aria-checked="${P.round}" data-arb-round><span class="arbx-switch__track"><span></span></span>Round to $1</button>
+                        <div class="arbx-popwrap"><button type="button" class="arbx-alertbtn" data-arb-pop-btn="alert" aria-expanded="false"><i></i><span>Alert me</span></button>
+                            <div class="arbx-pop arbx-pop--alert" data-arb-pop="alert" hidden></div></div>
+                    </div>
+                </div>
+                <div class="arbx-controls">
+                    <label class="arbx-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" placeholder="Search team or player" data-arb-q aria-label="Search arbs"></label>
+                    <span class="arbx-minwrap"><span class="arbx-minlabel">Min profit</span><span class="arbx-seg" data-arb-mins></span></span>
+                    <button type="button" class="arbx-chipbtn" data-arb-fresh aria-pressed="false" title="Hide arbs found 10+ minutes ago"><span class="arbx-check"></span>Fresh only</button>
+                    <div class="arbx-popwrap"><button type="button" class="arbx-dropbtn" data-arb-pop-btn="books" aria-expanded="false">Books <span class="arbx-mono" data-arb-books-label></span><i class="arbx-heavy" data-arb-heavy title="Some books are in 5+ arbs" hidden></i><span class="arbx-caret"></span></button>
+                        <div class="arbx-pop arbx-pop--books" data-arb-pop="books" hidden><p class="arbx-pop__help">Uncheck books you're limited at. Amber = in 5+ arbs, where accounts get limited fastest.</p><div class="arbx-pop__list"></div></div></div>
+                    <span class="arbx-spacer"></span>
+                    <span class="arbx-count"><b data-arb-count>0</b> arbs</span>
+                    <div class="arbx-popwrap"><button type="button" class="arbx-dropbtn" data-arb-pop-btn="sort" aria-expanded="false">Sort <b data-arb-sort-label></b><span class="arbx-caret"></span></button>
+                        <div class="arbx-pop arbx-pop--sort" data-arb-pop="sort" hidden></div></div>
+                </div>
+                <div class="arbx-tray" data-arb-tray hidden></div>
+                <div data-arb-list><div class="empty-state empty-state--loading"><p class="empty-state__title">Scanning for arbitrage bets&hellip;</p></div></div>
+                <p class="arbx-disclaimer">Profit assumes both bets are accepted at the listed odds. Books may limit or void arb bets, and lines can differ slightly between books (check rules for pushes and player status). 21+ · Bet responsibly.</p>
             </div>`;
+            arbWire(container, sportKey);
+        }
 
-        container.querySelectorAll('.arb-calc-btn').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                const calcRow = btn.closest('tr').nextElementSibling;
-                if (!calcRow) return;
-                const isOpen  = !calcRow.hidden;
-                calcRow.hidden = isOpen;
-                btn.textContent = isOpen ? 'Calc' : 'Close';
-                if (!isOpen) {
-                    calcStakes(calcRow.querySelector('.arb-stake-input'));
-                    // On mobile, scroll table back to left so stake input is visible.
-                    const wrap = container.querySelector('.arb-view__table-wrap');
-                    if (wrap && window.innerWidth < 768) {
-                        wrap.scrollTo({ left: 0, behavior: 'smooth' });
-                    }
-                }
-            });
-        });
+        const start = ARB.progress ? Promise.resolve() : fetch(`${statsightAjax.url}?${new URLSearchParams({ action: 'statsight_arb_progress', nonce: statsightAjax.nonce })}`)
+            .then(r => r.json()).then(j => { ARB.progress = j.success && j.data && !Array.isArray(j.data) ? j.data : {}; }).catch(() => { ARB.progress = {}; });
+        start.then(() => arbLoad(container, sportKey));
 
-        container.querySelectorAll('.arb-stake-input').forEach(function (input) {
-            input.addEventListener('input', function () { calcStakes(input); });
-            calcStakes(input);
-        });
+        // Refresh while the view is open: every 20 s with a hedge waiting, otherwise every minute.
+        clearTimeout(container._arbTimer);
+        const tick = function () {
+            const waiting = Object.values(ARB.progress || {}).some(p => !p.done);
+            container._arbTimer = setTimeout(function () {
+                if (!container.hidden && !document.hidden && document.contains(container)) arbLoad(container, sportKey).finally(tick);
+                else tick();
+            }, waiting ? 20000 : 60000);
+        };
+        tick();
     }
 
-    /**
-     * Recompute over/under stakes and guaranteed profit from total stake input.
-     * Over stake  = totalStake × (underImpl / combined)
-     * Under stake = totalStake × (overImpl  / combined)
-     * This weights each side proportionally to the other's implied prob.
-     */
-    function calcStakes(input) {
-        const total     = parseFloat(input.value) || 100;
-        const overOdds  = parseInt(input.dataset.overOdds,  10);
-        const underOdds = parseInt(input.dataset.underOdds, 10);
+    function arbWire(container, sportKey) {
+        const redraw = () => arbDraw(container, sportKey);
+        let stakeTimer = null;
+        container.querySelector('[data-arb-stake]').addEventListener('input', function () {
+            clearTimeout(stakeTimer);
+            stakeTimer = setTimeout(() => { ARB.prefs.stake = Math.max(0, parseFloat(this.value) || 0); arbSavePrefs(); redraw(); }, 200);
+        });
+        let qTimer = null;
+        container.querySelector('[data-arb-q]').addEventListener('input', function () {
+            clearTimeout(qTimer);
+            qTimer = setTimeout(() => { ARB.q = this.value; redraw(); }, 150);
+        });
+        container.addEventListener('click', function (e) {
+            const t = e.target;
+            const popBtn = t.closest('[data-arb-pop-btn]');
+            if (popBtn) {
+                const which = popBtn.dataset.arbPopBtn;
+                ARB.pop = ARB.pop === which ? null : which;
+                if (ARB.pop === 'alert') { ARB.alert = null; arbAlertCall({ op: 'get' }).then(redraw); }
+                redraw();
+                return;
+            }
+            if (t.closest('[data-arb-round]')) { ARB.prefs.round = !ARB.prefs.round; arbSavePrefs(); redraw(); return; }
+            if (t.closest('[data-arb-fresh]')) { ARB.prefs.fresh = !ARB.prefs.fresh; arbSavePrefs(); redraw(); return; }
+            const set = t.closest('[data-arb-set]');
+            if (set) { ARB.prefs[set.dataset.arbSet] = parseFloat(set.dataset.val); arbSavePrefs(); redraw(); return; }
+            const ex = t.closest('[data-arb-excl]');
+            if (ex) { const b = ex.dataset.arbExcl; ARB.prefs.excl[b] = !ARB.prefs.excl[b]; if (!ARB.prefs.excl[b]) delete ARB.prefs.excl[b]; arbSavePrefs(); redraw(); return; }
+            const so = t.closest('[data-arb-sort]');
+            if (so) { ARB.prefs.sort = so.dataset.arbSort; ARB.pop = null; arbSavePrefs(); redraw(); return; }
+            const aset = t.closest('[data-arb-alert-set]');
+            if (aset && ARB.alert) { const v = aset.dataset.val; ARB.alert.draft[aset.dataset.arbAlertSet] = /^\d+$/.test(v) ? parseInt(v, 10) : v; redraw(); return; }
+            if (t.closest('[data-arb-alert-save]') && ARB.alert) { arbAlertCall({ op: 'set', min: ARB.alert.draft.min, channel: ARB.alert.draft.channel }).then(() => { ARB.pop = null; redraw(); }); return; }
+            if (t.closest('[data-arb-alert-off]')) { arbAlertCall({ op: 'off' }).then(() => { ARB.pop = null; redraw(); }); return; }
+            const place = t.closest('[data-arb-place]');
+            if (place) { e.preventDefault(); arbTogglePlace(container, sportKey, place.dataset.arbPlace, parseInt(place.dataset.leg, 10)); return; }
+            const hedged = t.closest('[data-arb-hedged]');
+            if (hedged) { arbMarkHedged(container, sportKey, hedged.dataset.arbHedged); return; }
+            if (ARB.pop && !t.closest('.arbx-popwrap')) { ARB.pop = null; redraw(); }
+        });
+        document.addEventListener('mousedown', function (e) {
+            if (ARB.pop && document.contains(container) && !container.hidden && !e.target.closest('.arbx-popwrap')) { ARB.pop = null; redraw(); }
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && ARB.pop && document.contains(container)) { ARB.pop = null; redraw(); }
+        });
+        arbMobile.addEventListener('change', redraw);
+    }
 
-        // Convert to decimal odds (includes stake return)
-        const overDecimal  = overOdds  >= 0 ? (overOdds  / 100) + 1 : (100 / Math.abs(overOdds))  + 1;
-        const underDecimal = underOdds >= 0 ? (underOdds / 100) + 1 : (100 / Math.abs(underOdds)) + 1;
+    /** Find the arb (or its saved record) behind a row key. */
+    function arbFind(container, key) {
+        return (container._arbs || []).find(a => a.key === key) || null;
+    }
 
-        // Correct arb stake sizing: size each leg so both legs return the same gross amount.
-        // overStake  = total × underDecimal / (overDecimal + underDecimal)
-        // underStake = total × overDecimal  / (overDecimal + underDecimal)
-        const denominator = overDecimal + underDecimal;
-        const overStake   = total * (underDecimal / denominator);
-        const underStake  = total * (overDecimal  / denominator);
+    function arbTogglePlace(container, sportKey, key, leg) {
+        ARB.progress = ARB.progress || {};
+        const p = ARB.progress[key];
+        if (p && (p.placed === leg || p.done)) {               // tapping a placed leg undoes the whole thing
+            delete ARB.progress[key];
+        } else if (p && p.placed !== leg) {                  // the hedge leg: both placed
+            arbMarkHedged(container, sportKey, key);
+            return;
+        } else {
+            const a = arbFind(container, key);
+            if (!a) return;
+            const r = arbRow(a, ARB.data[sportKey]);
+            ARB.progress[key] = { placed: leg, done: false, odds: a.odds.slice(), books: a.books.slice(), stakes: r.stakes.slice(),
+                sport: a.sport, event: a.event, market: a.market, label: a.label, player: a.player, line: a.line, matchup: a.matchup, when: a.when, t: Math.floor(Date.now() / 1000) };
+            ARB.checked[key] = Date.now();
+        }
+        arbSaveProgress();
+        arbDraw(container, sportKey);
+        // Re-check the other book straight away.
+        if (ARB.progress[key]) arbLoad(container, sportKey);
+    }
 
-        // Both legs should return the same gross amount in a true arb.
-        const overReturn  = overStake  * overDecimal;
-        const underReturn = underStake * underDecimal;
-        // Guaranteed profit = gross return (same either way) minus total staked
-        const profit = Math.min(overReturn, underReturn) - total;
-
-        const wrap = input.closest('.arb-calc-wrap');
-        if (!wrap) return;
-        wrap.querySelector('.arb-over-amt').textContent   = overStake.toFixed(2);
-        wrap.querySelector('.arb-under-amt').textContent  = underStake.toFixed(2);
-        wrap.querySelector('.arb-profit-amt').textContent = profit.toFixed(2);
+    function arbMarkHedged(container, sportKey, key) {
+        const p = ARB.progress?.[key];
+        if (!p) return;
+        const r = arbRow({ key, sport: p.sport, event: p.event, market: p.market, label: p.label, player: p.player, line: p.line, matchup: p.matchup, when: p.when, odds: p.odds, books: p.books, pct: 0 }, ARB.data[p.sport]);
+        // Lock in the hedge at the price it was placed at.
+        p.odds = r.cur.slice();
+        p.stakes = r.stakes.map(v => Math.round(v * 100) / 100);
+        p.done = true;
+        arbSaveProgress();
+        arbDraw(container, sportKey);
     }
 
     // ── Sharp Moves ────────────────────────────────────────────────────────

@@ -8844,6 +8844,7 @@ function statsight_ajax_save_notifications(): void {
             'threshold' => isset( $rule['threshold'] ) ? (float) $rule['threshold'] : null,
             'sport'     => in_array( $rule['sport'] ?? 'all', $allowed_sports, true ) ? $rule['sport'] : 'all',
             'outcome'   => in_array( $outcome, $allowed_outcomes, true ) ? $outcome : 'any',
+            'channel'   => in_array( $rule['channel'] ?? 'both', [ 'push', 'email', 'both' ], true ) ? ( $rule['channel'] ?? 'both' ) : 'both',
         ];
     }
 
@@ -9138,7 +9139,7 @@ const STATSIGHT_NOTIF_MAX_PER_HOUR = 4;
  * @param array $hits Each: fp, score (sort key, highest first), player, market, matchup, price, metric.
  * @return int Number of push subscriptions notified.
  */
-function statsight_notif_send_bundle( int $user_id, string $rule_id, string $rule_type, array $hits, bool $allow_push ): int {
+function statsight_notif_send_bundle( int $user_id, string $rule_id, string $rule_type, array $hits, bool $allow_push, string $channel = 'both' ): int {
     $hour_key = 'statsight_notif_h_' . $user_id . '_' . gmdate( 'YmdH' );
     $sent_now = (int) get_transient( $hour_key );
     if ( $sent_now >= STATSIGHT_NOTIF_MAX_PER_HOUR ) {
@@ -9184,10 +9185,13 @@ function statsight_notif_send_bundle( int $user_id, string $rule_id, string $rul
         <table style='width:100%;border-collapse:collapse;font-size:0.875rem;'>{$rows}</table>{$more}
         <a href='" . esc_url( home_url( $path ) ) . "' style='display:inline-block;margin-top:20px;padding:10px 20px;background:#2e7cf6;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;font-size:0.9rem;'>View on xstatiq &rarr;</a>";
 
-    $sent = statsight_send_notif_email( $user_id, $subject, $body );
-    error_log( "[Statsight Notif] {$rule_type} bundle of {$n} for user {$user_id}: " . ( $sent ? 'sent' : 'FAILED' ) );
+    // A rule's channel picks email, push or both (rules made before channels existed send both).
+    if ( 'push' !== $channel ) {
+        $sent = statsight_send_notif_email( $user_id, $subject, $body );
+        error_log( "[Statsight Notif] {$rule_type} bundle of {$n} for user {$user_id}: " . ( $sent ? 'sent' : 'FAILED' ) );
+    }
 
-    if ( ! $allow_push ) {
+    if ( ! $allow_push || 'email' === $channel ) {
         return 0;
     }
     $push_body = $n === 1
@@ -10026,7 +10030,7 @@ function statsight_cron_send_notifications(): void {
             }
 
             if ( ! empty( $hits ) ) {
-                $push_sent_this_run += statsight_notif_send_bundle( $user_id, $rule_id, $rule_type, $hits, $push_sent_this_run < $push_limit_per_run );
+                $push_sent_this_run += statsight_notif_send_bundle( $user_id, $rule_id, $rule_type, $hits, $push_sent_this_run < $push_limit_per_run, $rule['channel'] ?? 'both' );
             }
         } // end foreach rules
 
@@ -11296,3 +11300,6 @@ require_once __DIR__ . '/inc/live-tracker.php';
 
 // AI analysis panel on a game's props page (structured picks per risk level).
 require_once __DIR__ . '/inc/ai-analysis.php';
+
+// Props → Arbitrage: arb ages, in-progress hedges, the page's alert switch.
+require_once __DIR__ . '/inc/arbitrage.php';
