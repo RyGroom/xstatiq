@@ -7187,6 +7187,19 @@ function fmtGameWhen(eventId, iso) {
     });
 
 
+    // ── Deep link: /props/?view=market|futures|sharp|arb opens that view (feature pages' "Open" buttons) ──
+    (function () {
+        const v = new URLSearchParams(location.search).get('view');
+        if (!['market', 'futures', 'sharp', 'arb'].includes(v)) return;
+        const until = Date.now() + 10000;
+        const tick = () => {
+            const btn = [...document.querySelectorAll(`.props-mode[data-view="${v}"]`)].find(b => b.offsetParent);
+            if (btn) { btn.click(); return; }
+            if (Date.now() < until) setTimeout(tick, 200);
+        };
+        tick();
+    }());
+
     // ── Deep link: /props/?sport=…&event=…&cat=…&market=…&player=… (Live Tracker's odds buttons) ──────────
     // Opens the sport, the game and the category, then scrolls to and highlights the player's row. Each step waits
     // for the page to render it; after 15 s it gives up and leaves the page as it is.

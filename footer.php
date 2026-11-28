@@ -29,12 +29,13 @@
                 <nav class="site-footer__nav" aria-label="Footer navigation">
                     <ul>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/props/' ) ); ?>">Props</a></li>
+                        <?php if ( is_user_logged_in() ) : ?>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/best-value/' ) ); ?>">Best Value</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/ask/' ) ); ?>">Ask AI</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/watchlist/' ) ); ?>">Watchlist</a></li>
-                        <?php if ( is_user_logged_in() ) : ?>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/community/' ) ); ?>">Community</a></li>
                         <?php endif; ?>
+                        <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/features/' ) ); ?>">Features</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/pricing/' ) ); ?>">Pricing</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/blog/' ) ); ?>">Blog</a></li>
                     </ul>

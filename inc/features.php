@@ -1,0 +1,220 @@
+<?php
+/**
+ * Public feature pages: /features/ (overview) and /features/{slug}/ (one per feature), with the screenshots in
+ * assets/features/. Served by a rewrite rule rather than WP pages, so there's nothing to create in the admin;
+ * the rules flush themselves once when STATSIGHT_FEATURES_RW changes.
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+const STATSIGHT_FEATURES_RW = '1';
+
+/**
+ * Every feature, in menu order. `plan` is the lowest plan that includes it; `app` is where it lives in the app.
+ * Section images: `kind` desktop (browser frame), modal (floating card) or phone.
+ */
+function statsight_features(): array {
+    return [
+        'props' => [
+            'label' => 'Props', 'menu' => 'Every book’s price on one table', 'plan' => 'free', 'accent' => '#2e7cf6',
+            'plan_note' => 'Pro adds player stats & price history',
+            'app'   => '/props/', 'open' => 'Open Props',
+            'title' => 'Every book’s price. <span>One table.</span>',
+            'sub'   => 'Compare player props across every major US sportsbook side by side, with the best price and no-vig EV on every line. Tap any price for the full story.',
+            'sections' => [
+                [ 'img' => 'props-game', 'kind' => 'desktop', 'h' => 'The whole market, one screen',
+                  'p' => 'Pick a game and every player prop is laid out by team and category, with each book in its own column. The best over is highlighted in every row, so the number to bet is never hard to find.',
+                  'points' => [ 'Best over and under for every player', 'EV against the no-vig market price', 'Step through alternate lines and see every book at each one' ] ],
+                [ 'img' => 'prop-modal', 'kind' => 'modal', 'h' => 'Tap a price for the full story',
+                  'p' => 'Every price opens the prop: a Prop Score out of 10 for the side you’re looking at, the signals behind it, how that book’s price has moved today, and every other book at the same line.',
+                  'points' => [ 'Prop Score: hit rate, averages, matchup, rest and game script', 'Price history for that book', 'A better price elsewhere is flagged, with a link to the book' ] ],
+                [ 'img' => 'm-prop-modal', 'kind' => 'phone', 'h' => 'Built for your phone',
+                  'p' => 'The same tables and prop details work on a phone, so you can check a price at the counter or on the couch before you bet.',
+                  'points' => [ 'Stake calculator with your payout', 'One tap to your sportsbook', 'Add to your watchlist from anywhere' ] ],
+            ],
+        ],
+        'player-research' => [
+            'label' => 'Player research', 'menu' => 'Game logs, hit rates & head-to-head compare', 'plan' => 'pro', 'accent' => '#2e7cf6',
+            'app'   => '/props/', 'open' => 'Open Props',
+            'title' => 'Know the player <span>before you bet the line.</span>',
+            'sub'   => 'Game logs, hit rates and matchup ranks for every prop, plus a side-by-side comparison that tells you which of two bets is the better one.',
+            'sections' => [
+                [ 'img' => 'player-modal', 'kind' => 'modal', 'h' => 'Every recent game against tonight’s line',
+                  'p' => 'Tap a player to see his last ten games charted against the line you’re looking at, with the hit rate, averages and a full game log for every market he has a prop in.',
+                  'points' => [ 'Last 10 games vs the line', 'How the opponent ranks against this exact stat', 'Switch markets without leaving the player' ] ],
+                [ 'img' => 'compare-modal', 'kind' => 'modal', 'h' => 'Compare two players head to head',
+                  'p' => 'Pick two players in the same market and get one table measured against each player’s own line: hit rates, average margin, matchup and EV at the best price, with a verdict and the reasons behind it.',
+                  'points' => [ 'Flips for the over or the under', 'Last 5 games for both, side by side', 'Add both to your watchlist in one tap' ] ],
+            ],
+        ],
+        'live-tracker' => [
+            'label' => 'Live Tracker', 'menu' => 'Props against the line, in real time', 'plan' => 'pro', 'accent' => '#22c55e',
+            'app'   => '/live/', 'open' => 'Open the Live Tracker',
+            'title' => 'Watch your props <span>move in real time.</span>',
+            'sub'   => 'Every player in tonight’s games against his line: where he is now, where he’s projected to finish, and how he’s done at this number lately. Updates every 30 seconds.',
+            'note'  => 'Screens show a replay of real recorded games.',
+            'sections' => [
+                [ 'img' => 'live', 'kind' => 'desktop', 'h' => 'Every player, every line, live',
+                  'p' => 'Players are grouped by whether they’re tracking over, close to the line or tracking under, with tonight’s numbers, a projection to the final whistle and his last ten games at this line.',
+                  'points' => [ 'Projections blend tonight’s pace with his last 10 games', 'Minutes left, foul trouble and blowout risk', 'Live odds next to the pregame line' ] ],
+                [ 'img' => 'm-live', 'kind' => 'phone', 'h' => 'Sweat it from anywhere',
+                  'p' => 'Star the players you’ve bet and they stay at the top while the rest of the slate updates around them.',
+                  'points' => [ 'Updates every 30 seconds', 'Filter by stat and game', 'Sort by closest to the line' ] ],
+            ],
+        ],
+        'best-value' => [
+            'label' => 'Best Value', 'menu' => 'Props priced better than fair', 'plan' => 'pro', 'accent' => '#2e7cf6',
+            'app'   => '/best-value/', 'open' => 'Open Best Value',
+            'title' => 'Find the prices <span>that beat the market.</span>',
+            'sub'   => 'We strip the vig from every book’s line to get a fair price, then surface the props priced better than fair — across every sport, refreshed every 5 minutes.',
+            'sections' => [
+                [ 'img' => 'best-value', 'kind' => 'desktop', 'h' => 'Value, ranked',
+                  'p' => 'Each book’s margin is removed to find a fair price for every prop, and anything priced better than the consensus of the other books makes the list — with its edge, confidence and best book.',
+                  'points' => [ 'No-vig fair line from every other book', 'Sort by confidence, edge or price', 'Filter by sport, market and book' ] ],
+                [ 'img' => 'prop-modal', 'kind' => 'modal', 'h' => 'Check the details before you bet',
+                  'p' => 'Open any prop for its Prop Score, the price history and every other book at the same line.',
+                  'points' => [ 'Prop Score for the side you’re betting', 'Price movement today', 'Every book at this line' ] ],
+            ],
+        ],
+        'ask-ai' => [
+            'label' => 'Ask AI', 'menu' => 'Straight answers, with the numbers', 'plan' => 'pro', 'accent' => '#8b5cf6',
+            'app'   => '/ask/', 'open' => 'Open Ask AI',
+            'title' => 'Ask anything. <span>Get a straight answer.</span>',
+            'sub'   => 'Ask about a player, a matchup, an injury or tonight’s best value. The AI digs through game logs, live odds at every book and model projections — and shows the numbers behind its answer.',
+            'sections' => [
+                [ 'img' => 'ask-answer', 'kind' => 'modal', 'h' => 'Answers with receipts',
+                  'p' => 'Every answer leads with a straight take, then backs it up: the best price and its EV, recent form, the matchup and the game setup. When there’s no edge, it says so.',
+                  'points' => [ 'Live odds at every book', 'Game logs and model projections', 'Shows what it looked at' ] ],
+                [ 'img' => 'ai-analysis', 'kind' => 'modal', 'h' => 'AI analysis for every game',
+                  'p' => 'Open any game for a one-line read on the game script, three picks at the risk level you choose and a list of props to avoid — all real props at real prices.',
+                  'points' => [ 'Low, medium or high risk', 'Full reasoning for every pick', 'An avoid list and a ready-made parlay' ] ],
+                [ 'img' => 'm-ask', 'kind' => 'phone', 'h' => 'In your pocket',
+                  'p' => 'Ask from your phone before you place the bet.',
+                  'points' => [ 'NBA, NFL, MLB and more', 'Answers in seconds' ] ],
+            ],
+        ],
+        'watchlist' => [
+            'label' => 'Watchlist', 'menu' => 'Save props, get price alerts', 'plan' => 'sharp', 'accent' => '#2e7cf6',
+            'app'   => '/watchlist/', 'open' => 'Open your watchlist',
+            'title' => 'Save the prop. <span>We’ll watch the price.</span>',
+            'sub'   => 'Keep the props you’re eyeing in one place, with the best price across every book, how it’s moved since you saved it, and alerts when it hits your number.',
+            'sections' => [
+                [ 'img' => 'watchlist', 'kind' => 'desktop', 'h' => 'Everything you’re eyeing, live',
+                  'p' => 'Saved props are grouped by game with the best price right now, the book that has it, EV and whether it’s better or worse than when you saved it. Finished games move to History with their results.',
+                  'points' => [ 'Odds refresh every 30 seconds', 'Price change since you saved it', 'Results and closing line value in History' ] ],
+                [ 'img' => 'm-watchlist', 'kind' => 'phone', 'h' => 'Alerts that matter',
+                  'p' => 'Set a target price and get pinged when a book reaches it, or when the line moves.',
+                  'points' => [ 'Target-price and line-move alerts', 'Collections you can share', 'One tap to the book' ] ],
+            ],
+        ],
+        'community' => [
+            'label' => 'Community', 'menu' => 'Follow bettors with a graded record', 'plan' => 'sharp', 'accent' => '#2e7cf6',
+            'app'   => '/community/', 'open' => 'Open Community',
+            'title' => 'Follow bettors <span>with a real record.</span>',
+            'sub'   => 'Every record is graded automatically at the odds each pick was saved, and only picks made before the game started count. Find bettors beating the close and tail their picks in a tap.',
+            'note'  => 'Screens show sample community data.',
+            'sections' => [
+                [ 'img' => 'community', 'kind' => 'desktop', 'h' => 'Discover bettors worth following',
+                  'p' => 'Browse public records by sport and market, with units, record and closing line value up front — and each bettor’s latest open pick.',
+                  'points' => [ 'Graded automatically, never self-reported', 'Filter by sport or market', 'Follow to see their picks first' ] ],
+                [ 'img' => 'leaderboard', 'kind' => 'desktop', 'h' => 'A leaderboard you can trust',
+                  'p' => 'Rank bettors by closing line value, units or ROI over 7 days, 30 days or the season. Only bettors with enough graded picks are ranked.',
+                  'points' => [ 'Rank by CLV, units or ROI', 'Minimum pick counts to qualify', 'Your own rank at the bottom' ] ],
+                [ 'img' => 'profile', 'kind' => 'desktop', 'h' => 'Tail picks in a tap',
+                  'p' => 'Every bettor’s profile shows their record, open picks and history. Add any open pick straight to your watchlist.',
+                  'points' => [ 'Open picks with live prices', 'Full graded history', 'Keep your own record public or private' ] ],
+            ],
+        ],
+        'arbitrage' => [
+            'label' => 'Arbitrage', 'menu' => 'Bet both sides, lock in profit', 'plan' => 'sharp', 'accent' => '#22c55e',
+            'app'   => '/props/?view=arb', 'open' => 'Open Arbitrage',
+            'title' => 'Lock in profit <span>either way.</span>',
+            'sub'   => 'When two books disagree enough, betting both sides guarantees a return. We scan every book for arbs, size both stakes for you, and flag how fresh each one is.',
+            'sections' => [
+                [ 'img' => 'arbitrage', 'kind' => 'desktop', 'h' => 'Every arb, sized and ready',
+                  'p' => 'Each arb shows both sides, the books, the profit and how long ago it was found. Enter a total stake and the stakes for each side are worked out for you.',
+                  'points' => [ 'Stakes sized from your total, rounded if you like', 'Freshness on every arb', 'Filter by book and minimum profit, with alerts' ] ],
+            ],
+        ],
+        'sharp-moves' => [
+            'label' => 'Sharp Moves', 'menu' => 'Line steam and the books that lag', 'plan' => 'sharp', 'accent' => '#f5b83d',
+            'app'   => '/props/?view=sharp', 'open' => 'Open Sharp Moves',
+            'title' => 'See the steam <span>before books catch up.</span>',
+            'sub'   => 'Lines that move fast across several books usually mean sharp money or news. We spot the move, tie it to injury news, and show which books haven’t caught up yet.',
+            'sections' => [
+                [ 'img' => 'sharp-moves', 'kind' => 'desktop', 'h' => 'Moves as they happen',
+                  'p' => 'Every prop whose line moved across several books in a short window, with where it opened, where it is now, how many books confirmed it and which ones are still at the old number.',
+                  'points' => [ 'Steam detection across books', 'Lagging books — where the value is', 'Injury and lineup news matched to the move' ] ],
+            ],
+        ],
+    ];
+}
+
+/** Image URL for a feature screenshot. */
+function statsight_feature_img( string $name ): string {
+    return get_template_directory_uri() . '/assets/features/' . $name . '.webp';
+}
+
+/** Plan label for a feature: Free, Pro or Sharp. */
+function statsight_feature_plan_label( string $plan ): string {
+    return [ 'free' => 'Free', 'pro' => 'Pro', 'sharp' => 'Sharp' ][ $plan ] ?? 'Free';
+}
+
+add_action( 'init', function () {
+    add_rewrite_rule( '^features/?$', 'index.php?xs_feature=index', 'top' );
+    add_rewrite_rule( '^features/([a-z0-9-]+)/?$', 'index.php?xs_feature=$matches[1]', 'top' );
+    if ( get_option( 'statsight_features_rw' ) !== STATSIGHT_FEATURES_RW ) {
+        flush_rewrite_rules( false );
+        update_option( 'statsight_features_rw', STATSIGHT_FEATURES_RW );
+    }
+} );
+
+add_filter( 'query_vars', function ( $vars ) {
+    $vars[] = 'xs_feature';
+    return $vars;
+} );
+
+/** The requested feature slug ('index' for the overview), or null when this isn't a feature page. */
+function statsight_current_feature(): ?string {
+    $f = get_query_var( 'xs_feature' );
+    if ( ! $f ) return null;
+    return 'index' === $f || isset( statsight_features()[ $f ] ) ? $f : null;
+}
+
+add_action( 'template_redirect', function () {
+    $f = get_query_var( 'xs_feature' );
+    if ( $f && null === statsight_current_feature() ) {
+        global $wp_query;
+        $wp_query->set_404();
+        status_header( 404 );
+    }
+} );
+
+add_filter( 'template_include', function ( $template ) {
+    return statsight_current_feature() ? get_template_directory() . '/features.php' : $template;
+} );
+
+add_filter( 'document_title_parts', function ( $parts ) {
+    $f = statsight_current_feature();
+    if ( $f ) {
+        $parts['title'] = 'index' === $f ? 'Features' : statsight_features()[ $f ]['label'] . ' — Features';
+    }
+    return $parts;
+} );
+
+add_filter( 'body_class', function ( $classes ) {
+    if ( statsight_current_feature() ) $classes[] = 'xs-features-page';
+    return $classes;
+} );
+
+add_action( 'wp_head', function () {
+    $f = statsight_current_feature();
+    if ( ! $f ) return;
+    $all  = statsight_features();
+    $desc = 'index' === $f ? 'Player prop odds from every major sportsbook, live tracking, value finders, AI answers and more.' : wp_strip_all_tags( $all[ $f ]['sub'] );
+    $img  = statsight_feature_img( 'index' === $f ? 'hero-props' : 'hero-' . $f );
+    echo '<meta name="description" content="' . esc_attr( $desc ) . '">' . "\n";
+    echo '<meta property="og:title" content="' . esc_attr( 'index' === $f ? 'xstatiq features' : 'xstatiq — ' . $all[ $f ]['label'] ) . '">' . "\n";
+    echo '<meta property="og:description" content="' . esc_attr( $desc ) . '">' . "\n";
+    echo '<meta property="og:image" content="' . esc_url( $img ) . '">' . "\n";
+}, 5 );

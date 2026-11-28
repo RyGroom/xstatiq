@@ -42,23 +42,47 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             $page_id      = get_the_ID() ?: get_queried_object_id();
             $current_slug = get_post_field( 'post_name', $page_id );
 
-            $nav_links = [
-                'props'      => 'Props',
-                'best-value' => 'Best Value',
-                'ask'        => 'Ask AI',
-                'watchlist'  => 'Watchlist',
-            ];
-            // Pages shown in a dropdown under a top-level link (desktop: on hover/focus; mobile: indented below it).
-            $nav_children = [ 'props' => [ 'live' => 'Live Tracker' ] ];
-            if ( function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible() ) {
-                $nav_children['ask'] = [ 'ai-picks' => 'AI Picks' ];   // free page, so no plan tag
-            }
+            $ai_picks_open = function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible();
             if ( is_user_logged_in() ) {
-                $nav_links['community'] = 'Community';
+                $nav_links = [
+                    'props'      => 'Props',
+                    'best-value' => 'Best Value',
+                    'ask'        => 'Ask AI',
+                    'watchlist'  => 'Watchlist',
+                    'community'  => 'Community',
+                    'blog'       => 'Blog',
+                ];
+                // Pages shown in a dropdown under a top-level link (desktop: on hover/focus; mobile: indented below it).
+                $nav_children = [ 'props' => [ 'live' => 'Live Tracker' ] ];
+                if ( $ai_picks_open ) {
+                    $nav_children['ask'] = [ 'ai-picks' => 'AI Picks' ];   // free page, so no plan tag
+                }
             } else {
+                // Logged out: only pages a visitor can open, plus the public feature tour.
+                $nav_links = [ 'props' => 'Props', 'features' => 'Features' ];
+                if ( $ai_picks_open ) {
+                    $nav_links['ai-picks'] = 'AI Picks';
+                }
                 $nav_links['pricing'] = 'Pricing';
+                $nav_links['blog']    = 'Blog';
+                $nav_children         = [];
             }
-            $nav_links['blog'] = 'Blog';
+            if ( function_exists( 'statsight_current_feature' ) && statsight_current_feature() ) {
+                $current_slug = 'features';
+            }
+
+            // Features: a two-column panel of every feature with a one-line description (mobile: a plain list).
+            $features_item = function () use ( $current_slug ): string {
+                if ( ! function_exists( 'statsight_features' ) ) return '';
+                $caret = '<svg class="nav-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>';
+                $out   = '<li class="nav-has-sub' . ( 'features' === $current_slug ? ' current-menu-item' : '' ) . '"><a class="nav-primary-link" href="' . esc_url( home_url( '/features/' ) ) . '">Features' . $caret . '</a><ul class="nav-sub nav-sub--mega">';
+                foreach ( statsight_features() as $slug => $f ) {
+                    $out .= '<li><a class="nav-feat" href="' . esc_url( home_url( '/features/' . $slug . '/' ) ) . '"><span class="nav-feat__top">' . esc_html( $f['label'] )
+                        . ' <span class="xf-plan xf-plan--' . esc_attr( $f['plan'] ) . '">' . esc_html( statsight_feature_plan_label( $f['plan'] ) ) . '</span></span>'
+                        . '<span class="nav-feat__desc">' . esc_html( $f['menu'] ) . '</span></a></li>';
+                }
+                return $out . '<li class="nav-feat-all"><a href="' . esc_url( home_url( '/features/' ) ) . '">All features &rsaquo;</a></li></ul></li>';
+            };
 
             // Pages above the user's plan say so in the nav and lead to the pricing page's explanation, rather
             // than a link that quietly bounces there. Logged-out visitors get plain links (they're asked to log in).
@@ -92,7 +116,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
             echo '<ul>';
             foreach ( $nav_links as $slug => $label ) {
-                echo $nav_item( $slug, $label );
+                echo 'features' === $slug ? $features_item() : $nav_item( $slug, $label );
             }
             $myaccount_url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'myaccount' ) : home_url( '/my-account/' );
             if ( is_user_logged_in() ) {
@@ -124,7 +148,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <?php
     echo '<ul>';
     foreach ( $nav_links as $slug => $label ) {
-        echo $nav_item( $slug, $label );
+        echo 'features' === $slug ? $features_item() : $nav_item( $slug, $label );
     }
     if ( is_user_logged_in() ) {
         $active = is_account_page() ? ' class="current-menu-item"' : '';

@@ -74,6 +74,7 @@ get_header();
                 </div>
 
             </div>
+            <p class="lp-features__more"><a href="<?php echo esc_url( home_url( '/features/' ) ); ?>">See every feature, with screenshots &rarr;</a></p>
         </div>
     </section>
 
