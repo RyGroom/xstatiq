@@ -554,6 +554,38 @@ const STATSIGHT_PLAN_PAGES = [
  *
  * @return array<string, array{included: string[], locked: string[]}>
  */
+/**
+ * The most sportsbooks pricing props for a single upcoming game in the big sports, from the cached props. Shown on
+ * the landing page as "Up to N sportsbooks", so the number tracks what the data provider actually returns.
+ * Cached 12 hours; 0 when there's nothing cached to count.
+ */
+function statsight_max_books_per_game(): int {
+    $cached = get_transient( 'statsight_max_books' );
+    if ( false !== $cached ) return (int) $cached;
+    $max = 0;
+    foreach ( [ 'americanfootball_nfl', 'basketball_nba', 'icehockey_nhl', 'soccer_epl', 'baseball_mlb' ] as $sport ) {
+        $events = get_transient( 'statsight_events_' . $sport );
+        foreach ( $events['days'] ?? [] as $day ) {
+            foreach ( $day['events'] ?? [] as $e ) {
+                $p     = get_transient( 'statsight_props2_' . ( $e['id'] ?? '' ) );
+                $books = [];
+                foreach ( $p['props'] ?? [] as $players ) {
+                    foreach ( $players as $lines ) {
+                        foreach ( $lines as $by_book ) {
+                            foreach ( $by_book as $bk => $o ) {
+                                if ( isset( $o['over'] ) ) $books[ $bk ] = true;
+                            }
+                        }
+                    }
+                }
+                $max = max( $max, count( $books ) );
+            }
+        }
+    }
+    set_transient( 'statsight_max_books', $max, $max ? 12 * HOUR_IN_SECONDS : HOUR_IN_SECONDS );
+    return $max;
+}
+
 function statsight_plan_features(): array {
     $plans = [
         'free'  => [

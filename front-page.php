@@ -24,8 +24,9 @@ get_header();
                 <a href="#pricing" class="lp-btn lp-btn--ghost">See plans</a>
             </div>
             <div class="lp-hero__proof">
-                <span class="lp-proof-chip">10+ sportsbooks</span>
-                <span class="lp-proof-chip">Updated every minute</span>
+                <?php $lp_books = statsight_max_books_per_game(); ?>
+                <span class="lp-proof-chip"><?php echo $lp_books >= 5 ? 'Up to ' . (int) $lp_books . ' sportsbooks' : 'Major US sportsbooks'; ?></span>
+                <span class="lp-proof-chip">In-game odds every minute</span>
                 <span class="lp-proof-chip">MLB &bull; NBA &bull; NHL &bull; NFL &bull; MMA</span>
             </div>
         </div>

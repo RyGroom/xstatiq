@@ -52,7 +52,7 @@ $is_loggedin = is_user_logged_in();
 
     <div id="wlx-body" aria-live="polite"><div class="wlx-empty">Loading your watchlist&hellip;</div></div>
 
-    <p class="wlx-foot">Odds refresh every 30s. Alerts fire when a saved prop reaches your target price or the line moves. 21+ · Bet responsibly.</p>
+    <p class="wlx-foot">Odds refresh every minute during games and every 10 minutes before. Alerts fire when a saved prop reaches your target price or the line moves. 21+ · Bet responsibly.</p>
 
     <div class="wlx-bulk" id="wlx-bulk" hidden></div>
     <div class="wlx-toast" id="wlx-toast" role="status" hidden></div>

@@ -1382,7 +1382,7 @@ function fmtGameWhen(eventId, iso) {
             <div class="game-detail__body">
                 <div class="empty-state empty-state--loading"><p class="empty-state__title">Loading&hellip;</p></div>
             </div>
-            <p class="pt-foot" hidden><span>Best price per row highlighted · EV vs. no-vig market consensus · Odds update every 30s</span><span class="pt-foot__books"></span></p>`;
+            <p class="pt-foot" hidden><span>Best price per row highlighted · EV vs. no-vig market consensus · Odds refresh every minute in-game, every 10 min before</span><span class="pt-foot__books"></span></p>`;
 
         eventsEl.after(detail);
 

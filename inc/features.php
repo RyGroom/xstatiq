@@ -101,7 +101,7 @@ function statsight_features(): array {
             'sections' => [
                 [ 'img' => 'watchlist', 'kind' => 'desktop', 'h' => 'Everything you’re eyeing, live',
                   'p' => 'Saved props are grouped by game with the best price right now, the book that has it, EV and whether it’s better or worse than when you saved it. Finished games move to History with their results.',
-                  'points' => [ 'Odds refresh every 30 seconds', 'Price change since you saved it', 'Results and closing line value in History' ] ],
+                  'points' => [ 'Prices refresh every minute during games', 'Price change since you saved it', 'Results and closing line value in History' ] ],
                 [ 'img' => 'm-watchlist', 'kind' => 'phone', 'h' => 'Alerts that matter',
                   'p' => 'Set a target price and get pinged when a book reaches it, or when the line moves.',
                   'points' => [ 'Target-price and line-move alerts', 'Group props into collections', 'One tap to the book' ] ],
