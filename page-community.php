@@ -2,1130 +2,474 @@
 /**
  * Template Name: Community
  *
- * Public watchlist feed and user discovery.
+ * Discover bettors with graded public records, follow them, see their open picks with live prices and add them to
+ * your watchlist; leaderboard and bettor profiles (/community/user/{id}/). Data: inc/community.php.
  */
 
 statsight_require_plan_redirect( 'sharp' );
 
+// Numbers use JetBrains Mono, as on the Props, Best Value, AI Picks and Watchlist pages.
+wp_enqueue_style( 'statsight-mono', 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap', [], null );
 get_header();
 
-$plan            = statsight_get_user_plan();
-$is_loggedin     = is_user_logged_in();
-$viewer_id       = get_current_user_id();
-$nonce           = wp_create_nonce( 'statsight_account' );
 $profile_user_id = (int) get_query_var( 'community_user_id', 0 );
-$community_url   = home_url( '/community/' );
-
-// ── Profile view ──────────────────────────────────────────────────────────
-if ( $profile_user_id ) :
-    $profile_user   = get_userdata( $profile_user_id );
-    $is_public        = $profile_user && get_user_meta( $profile_user_id, 'statsight_watchlist_public', true );
-    $is_own_profile   = $viewer_id === $profile_user_id;
-    $record_is_public = (bool) get_user_meta( $profile_user_id, 'statsight_record_public', true );
 ?>
 
-<div class="community-page">
-    <div class="community-header container">
-        <a href="<?php echo esc_url( $community_url ); ?>" class="community-back">&larr; Community</a>
-        <?php if ( ! $profile_user || ( ! $is_public && ! $is_own_profile ) ) : ?>
-        <h1 class="community-title">Profile not found</h1>
-        <p class="community-subtitle">This watchlist is private or does not exist.</p>
-        <?php else : ?>
-        <div class="community-profile-header">
-            <span class="community-avatar community-avatar--lg"><?php echo esc_html( strtoupper( substr( $profile_user->display_name, 0, 1 ) ) ); ?></span>
-            <div>
-                <h1 class="community-title"><?php echo esc_html( $profile_user->display_name ); ?></h1>
-                <div id="profile-pick-record"></div>
-                <?php if ( $is_loggedin && ! $is_own_profile ) : ?>
-                <button class="discover-card__follow-btn" id="profile-follow-btn" data-user-id="<?php echo esc_attr( $profile_user_id ); ?>">
-                    Follow
-                </button>
-                <?php endif; ?>
-            </div>
-        </div>
-        <?php endif; ?>
-    </div>
-
-    <?php if ( $profile_user && ( $is_public || $is_own_profile ) ) : ?>
-    <div class="community-body container">
-        <div class="community-tabs" id="profile-tabs">
-            <button class="community-tab-btn is-active" data-tab="picks">Picks</button>
-            <button class="community-tab-btn" data-tab="collections">Collections</button>
-        </div>
-        <div class="community-panel is-active" id="profile-tab-picks">
-            <div id="profile-props">
-                <p class="community-loading">Loading&hellip;</p>
-            </div>
-            <button class="community-load-more" id="profile-load-more" hidden>Load more</button>
-        </div>
-        <div class="community-panel" id="profile-tab-collections">
-            <div id="profile-collections">
-                <p class="community-loading">Loading&hellip;</p>
-            </div>
-        </div>
-    </div>
-    <?php endif; ?>
+<div class="cmx" id="cmx" data-profile="<?php echo esc_attr( $profile_user_id ); ?>">
+    <div id="cmx-app"><div class="cmx-empty">Loading&hellip;</div></div>
+    <p class="cmx-foot">Community records are graded automatically at the odds each pick was saved, and only picks saved before the game started count. Past results don't guarantee future ones. 21+ · Bet responsibly.</p>
+    <div class="cmx-toast" id="cmx-toast" role="status" hidden></div>
 </div>
 
 <script>
 (function () {
-    'use strict';
+    const AJAX      = <?php echo wp_json_encode( admin_url( 'admin-ajax.php' ) ); ?>;
+    const NONCE     = <?php echo wp_json_encode( wp_create_nonce( 'statsight_account' ) ); ?>;
+    const EV_NONCE  = <?php echo wp_json_encode( wp_create_nonce( 'statsight_events' ) ); ?>;
+    const PROPS     = <?php echo wp_json_encode( home_url( '/props/' ) ); ?>;
+    const COMMUNITY = <?php echo wp_json_encode( home_url( '/community/' ) ); ?>;
+    const BOOKS     = <?php echo wp_json_encode( statsight_get_book_labels() ); ?>;
+    const SPORTS    = <?php echo wp_json_encode( STATSIGHT_CM_SPORTS ); ?>;
+    const PROFILE   = +document.getElementById('cmx').dataset.profile || 0;
+    /** Sportsbook sites (licensed US books). The odds feed has no bet-slip links, so the book opens on its site. */
+    const BOOK_URLS = {
+        fanduel: 'https://sportsbook.fanduel.com/', draftkings: 'https://sportsbook.draftkings.com/', betmgm: 'https://sports.betmgm.com/',
+        williamhill_us: 'https://sportsbook.caesars.com/', caesars: 'https://sportsbook.caesars.com/', bet365: 'https://www.bet365.com/',
+        fanatics: 'https://sportsbook.fanatics.com/', espnbet: 'https://thescore.bet/', betrivers: 'https://www.betrivers.com/',
+        hardrockbet: 'https://app.hardrock.bet/', ballybet: 'https://www.ballybet.com/', betparx: 'https://www.betparx.com/',
+        fliff: 'https://www.getfliff.com/', circasports: 'https://www.circasports.com/', superbook: 'https://www.superbook.com/',
+    };
+    const SPORT_CHIPS = [['', 'All sports'], ['basketball_nba', 'NBA'], ['americanfootball_nfl', 'NFL'], ['icehockey_nhl', 'NHL'], ['baseball_mlb', 'MLB']];
 
-    const BOOK_LABELS = <?php echo wp_json_encode( statsight_get_book_labels() ); ?>;
+    const $ = id => document.getElementById(id);
+    const app = $('cmx-app');
+    const root = $('cmx');
 
-    function escHtml(s) {
-        return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    // ── State ────────────────────────────────────────────────────────────
+    const qs = new URLSearchParams(location.search);
+    const S = {
+        tab: ['discover', 'following', 'leaderboard'].includes(qs.get('tab')) ? qs.get('tab') : 'discover',
+        q: '', sport: '', qual: true, sort: 'clv',
+        period: '30d', rank: 'clv',
+        pTab: 'open', cOpen: {}, copied: false,
+    };
+    let HUB = null, PEOPLE = null, BOARD = null, FEED = null, PROF = null;
+    const FOLLOW = {};        // user id => following (overrides loaded rows after a click)
+    const FOLLOWERS = {};     // user id => follower count after a click
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const fmtO = o => o == null || isNaN(o) ? '—' : (o > 0 ? '+' + o : String(o));
+    const dec = o => o > 0 ? 1 + o / 100 : 1 + 100 / -o;
+    const sg = (x, d = 1) => x == null ? '—' : (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
+    const pos = v => v == null ? 'is-mid' : v > 0 ? 'is-pos' : v < 0 ? 'is-neg' : 'is-mid';
+    const utc = s => s ? new Date(String(s).replace(' ', 'T') + 'Z') : null;
+    const bookName = k => !k ? '—' : (BOOKS[k] || k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+    const lineText = l => String(l).replace(/\.0+$/, '');
+    const isMobile = () => window.matchMedia('(max-width: 719px)').matches;
+    const av = (p, size) => `<span class="cmx-av cmx-av--${size}" style="background:oklch(0.32 0.07 ${p.hue});color:oklch(0.85 0.1 ${p.hue})" aria-hidden="true">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span>`;
+    const following = p => FOLLOW[p.id] ?? p.following;
+    const followers = p => FOLLOWERS[p.id] ?? p.followers;
+    const profileUrl = id => COMMUNITY + 'user/' + id + '/';
+    const pickText = p => p.yesno ? `${p.side === 'over' ? 'Yes' : 'No'} · ${p.label}` : `${p.side === 'over' ? 'Over' : 'Under'} ${lineText(p.line)} ${p.label}`;
+    const propHref = p => PROPS + '?' + new URLSearchParams({ sport: p.sport, event: p.event, market: String(p.market || '').replace(/_alternate$/, ''), player: p.player }).toString();
+    function when(start) {
+        const d = utc(start);
+        if (!d || isNaN(d)) return '';
+        const t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+        const diff = Math.round((day(d) - day(new Date())) / 864e5);
+        if (diff === 0) return (d.getHours() >= 17 ? 'Tonight ' : 'Today ') + t;
+        if (diff === 1) return 'Tomorrow ' + t;
+        return d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + t;
+    }
+    function ago(added) {
+        const d = utc(added);
+        if (!d) return '';
+        const m = Math.max(1, Math.round((Date.now() - d.getTime()) / 60000));
+        return m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago';
+    }
+    const shortDate = s => { const d = utc(s); return d && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—'; };
+    const monthYear = s => { const d = utc(s); return d && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : ''; };
+
+    function post(action, data, nonce) {
+        return fetch(AJAX, {
+            method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ action, nonce: nonce || NONCE, ...data }).toString(),
+        }).then(r => r.json());
+    }
+    let toastTimer = null;
+    function toast(text) {
+        const el = $('cmx-toast');
+        el.textContent = text; el.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.hidden = true; }, 3000);
     }
 
-    const ajaxUrl       = <?php echo wp_json_encode( admin_url( 'admin-ajax.php' ) ); ?>;
-    const nonce         = <?php echo wp_json_encode( $nonce ); ?>;
-    const profileUserId = <?php echo wp_json_encode( $profile_user_id ); ?>;
-    const isLoggedIn    = <?php echo wp_json_encode( $is_loggedin ); ?>;
-    const isOwnProfile  = <?php echo wp_json_encode( $is_own_profile ); ?>;
-    const plan          = <?php echo wp_json_encode( $plan ); ?>;
-    <?php if ( $is_loggedin && $plan === 'sharp' ) :
-        global $wpdb;
-        $wl_table  = $wpdb->prefix . 'statsight_watchlist';
-        $my_saved  = $wpdb->get_results( $wpdb->prepare(
-            "SELECT id, event_id, player, market_key, direction FROM {$wl_table} WHERE user_id = %d AND deleted_at IS NULL",
-            $viewer_id
-        ), ARRAY_A );
-        $saved_map = [];
-        foreach ( $my_saved as $r ) {
-            $key = $r['event_id'] . '|' . strtolower( $r['player'] ) . '|' . $r['market_key'] . '|' . $r['direction'];
-            $saved_map[ $key ] = (int) $r['id'];
-        }
-    ?>
-    const mySavedProps = new Map(<?php echo wp_json_encode( array_map( null, array_keys( $saved_map ), array_values( $saved_map ) ) ); ?>);
-    const wlNonce      = <?php echo wp_json_encode( wp_create_nonce( 'statsight_events' ) ); ?>;
-    <?php else : ?>
-    const mySavedProps = new Map();
-    const wlNonce      = '';
-    <?php endif; ?>
-
-    <?php if ( ! $profile_user || ( ! $is_public && ! $is_own_profile ) ) : ?>
-    // Profile not available — nothing to load.
-    <?php return; endif; ?>
-
-    const propsEl       = document.getElementById('profile-props');
-    const collectionsEl = document.getElementById('profile-collections');
-    const loadMore      = document.getElementById('profile-load-more');
-    let offset          = 0;
-    let loading         = false;
-
-    // ── Profile tab switching ─────────────────────────────────────────────
-    function switchProfileTab(tab) {
-        document.querySelectorAll('#profile-tabs .community-tab-btn').forEach(b => b.classList.toggle('is-active', b.dataset.tab === tab));
-        document.querySelectorAll('#profile-tab-picks, #profile-tab-collections').forEach(p => p.classList.remove('is-active'));
-        document.getElementById('profile-tab-' + tab).classList.add('is-active');
+    // ── Pieces ───────────────────────────────────────────────────────────
+    function followBtn(p, style) {
+        const on = following(p);
+        const cls = style === 'quiet' ? `cmx-fbtn cmx-fbtn--quiet${on ? ' is-on' : ''}` : `cmx-fbtn${on ? ' is-on' : ''}`;
+        return `<button type="button" class="${cls}" data-act="follow" data-id="${p.id}" aria-pressed="${on}">${on ? 'Following ✓' : 'Follow'}</button>`;
     }
-
-    document.getElementById('profile-tabs').addEventListener('click', function (e) {
-        const btn = e.target.closest('.community-tab-btn');
-        if (!btn) return;
-        switchProfileTab(btn.dataset.tab);
-    });
-
-    // Auto-switch to Collections tab if ?collection= is in the URL.
-    if (new URLSearchParams(window.location.search).has('collection')) {
-        switchProfileTab('collections');
+    function spark(p) {
+        const v = p.spark && p.spark.length ? p.spark : [0, 0];
+        const lo = Math.min(0, ...v), hi = Math.max(0, ...v), sp = Math.max(hi - lo, 0.001);
+        const y = x => (30 - (x - lo) / sp * 28).toFixed(1);
+        const d = v.map((x, i) => (i ? 'L' : 'M') + (i * 96 / (v.length - 1)).toFixed(1) + ' ' + y(x)).join(' ');
+        const c = p.units >= 0 ? '#4ade80' : '#f87171';
+        return `<svg class="cmx-spark" width="96" height="32" viewBox="0 0 96 32" aria-hidden="true"><path d="M0 ${y(0)} L96 ${y(0)}" stroke="#2a2f38" stroke-width="1" stroke-dasharray="2 3" fill="none"/><path d="${d}" stroke="${c}" stroke-width="1.75" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
     }
-
-    function timeAgo(dateStr) {
-        const diff = Math.floor((Date.now() - new Date(dateStr + 'Z').getTime()) / 1000);
-        if (diff < 60)    return 'just now';
-        if (diff < 3600)  return Math.floor(diff / 60) + 'm ago';
-        if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
-        return Math.floor(diff / 86400) + 'd ago';
+    function card(p) {
+        const latest = p.latest;
+        const foot = latest
+            ? `<span class="cmx-card__flabel">${p.open > 1 ? 'LATEST · ' + p.open + ' OPEN' : 'LATEST'}</span><span class="cmx-card__ftxt">${esc(latest.player + ' ' + pickText(latest))}</span>${latest.now != null ? `<b class="cmx-mono">${fmtO(latest.now)}</b>` : ''}`
+            : `<span class="cmx-card__flabel">FOCUS</span><span class="cmx-card__ftxt">${esc(p.focus || 'No picks yet')}</span>`;
+        return `<div class="cmx-card" data-href="${esc(profileUrl(p.id))}">
+            <div class="cmx-card__top">${av(p, 40)}
+                <a class="cmx-card__who" href="${esc(profileUrl(p.id))}"><b>${esc(p.name)}</b><span>${followers(p).toLocaleString()} follower${followers(p) === 1 ? '' : 's'}${p.focus ? ' · ' + esc(p.focus) : ''}</span></a>
+                ${followBtn(p, 'quiet')}</div>
+            <div class="cmx-card__main" title="Units over the last 30 days, 1 unit per pick at saved odds">
+                <div><b class="cmx-mono ${p.units >= 0 ? 'is-pos' : 'is-neg'}">${sg(p.units)}u</b>
+                    <span><span class="cmx-mono cmx-wl">${p.w}–${p.l}</span> · <span class="cmx-mono ${pos(p.clv)}">${p.clv == null ? '—' : sg(p.clv) + '%'}</span> CLV</span></div>
+                ${spark(p)}</div>
+            <div class="cmx-card__foot">${foot}<span class="cmx-chev">›</span></div>
+        </div>`;
     }
-
-    function fmtOdds(n) {
-        n = parseInt(n, 10);
-        return isNaN(n) ? '—' : (n > 0 ? '+' + n : String(n));
+    function pickRow(f, withUser) {
+        const better = f.now != null && dec(f.now) > dec(f.odds), same = f.now === f.odds;
+        const move = f.now == null ? ['no price now', '#8b9099'] : same ? ['same as pick', '#8b9099'] : better ? [`better than their ${fmtO(f.odds)}`, '#4ade80'] : [`was ${fmtO(f.odds)}`, '#f5b83d'];
+        const url = BOOK_URLS[f.nbook];
+        const price = f.now == null ? '<b class="cmx-mono cmx-pick__now">—</b>'
+            : url ? `<a class="cmx-mono cmx-pick__now" href="${esc(url)}" target="_blank" rel="noopener" title="Open ${esc(bookName(f.nbook))}">${fmtO(f.now)}</a>` : `<b class="cmx-mono cmx-pick__now">${fmtO(f.now)}</b>`;
+        const who = withUser ? `<a class="cmx-pick__user" href="${esc(profileUrl(f.user))}">${esc(f.name)}</a> <span class="cmx-dim">picked</span> ` : '';
+        const on = !!f.mine;
+        return `<div class="cmx-pick">
+            ${withUser ? `<a href="${esc(profileUrl(f.user))}" tabindex="-1">${av({ name: f.name, hue: f.hue }, 32)}</a>` : ''}
+            <div class="cmx-pick__text"><span>${who}<a class="cmx-pick__player" href="${esc(propHref(f))}">${esc(f.player)}</a> <span class="cmx-pick__what">${esc(pickText(f))}</span>${withUser ? '' : ` <span class="cmx-mono cmx-dim">${fmtO(f.odds)}</span>`}</span>
+                <small>${esc(f.matchup)} · ${esc(when(f.start))} · picked ${esc(ago(f.added))}</small></div>
+            <div class="cmx-pick__price">${price}<small style="color:${move[1]}">${esc(f.nbook ? bookName(f.nbook) + ' · ' : '')}${esc(move[0])}</small></div>
+            <button type="button" class="cmx-tail${on ? ' is-on' : ''}" data-act="tail" data-id="${f.id}" aria-pressed="${on}" title="${on ? 'Remove from your watchlist' : 'Add to your watchlist at the best price now'}">${on ? '✓ On watchlist' : '+ Watchlist'}</button>
+        </div>`;
     }
+    const seg = (cur, act, opts) => `<div class="cmx-seg">${opts.map(([v, l]) => `<button type="button" class="${v === cur ? 'is-on' : ''}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
 
-    function fmtDir(dir) {
-        return dir === 'under' ? 'Under' : 'Over';
-    }
-
-    // ── Collection legs: game time and results (from the watchlist rows they were built from) ──
-    /** "2026-10-24 23:30:00" (UTC) -> "Sat, Oct 24, 7:30 PM" in the viewer's time zone. */
-    function fmtGameTime(utc) {
-        const d = new Date(String(utc).replace(' ', 'T') + 'Z');
-        return isNaN(d) ? '' : d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    }
-
-    const SCORER_MARKETS = ['player_anytime_td', 'player_1st_td', 'player_last_td', 'player_goal_scorer_anytime',
-        'player_goal_scorer_first', 'player_goal_scorer_last', 'player_first_goal_scorer', 'player_last_goal_scorer'];
-
-    /** Hit / Miss / Push badge with the actual stat once graded; Live once the game has started; nothing before. */
-    function legResultBadge(l) {
-        if (l.result) {
-            const isScorer = SCORER_MARKETS.includes((l.market_key || '').replace(/_alternate$/, ''));
-            const actual   = l.actual_stat == null ? '' : (isScorer ? (Number(l.actual_stat) === 1 ? 'Scored' : 'No score') : String(Number(l.actual_stat)));
-            const label    = { win: 'Hit', loss: 'Miss', push: 'Push' }[l.result] || l.result;
-            return `<span class="wl-result-badge wl-result-badge--${escHtml(l.result)}" title="${actual ? 'Actual: ' + escHtml(actual) : ''}">${escHtml(label)}${actual ? ' &middot; ' + escHtml(actual) : ''}</span>`;
-        }
-        const start = l.game_start_time ? new Date(String(l.game_start_time).replace(' ', 'T') + 'Z') : null;
-        return start && start < new Date() ? '<span class="wl-result-badge wl-result-badge--progress">Live</span>' : '';
-    }
-
-    /** Whole collection: a neutral "x/y hit" count once any leg is graded. A collection isn't a parlay, so no
-        overall hit/miss verdict; the legs carry their own results. */
-    function collectionStatus(legs) {
-        if (!legs.some(l => l.result)) return null;
-        return { label: `${legs.filter(l => l.result === 'win').length}/${legs.length} hit`, mod: 'push' };
-    }
-
-    /** The collection's game date, e.g. "Oct 24", or a range when its games span days. */
-    function collectionDate(legs) {
-        const days = [...new Set(legs.filter(l => l.game_start_time).map(l => {
-            const d = new Date(String(l.game_start_time).replace(' ', 'T') + 'Z');
-            return isNaN(d) ? null : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        }).filter(Boolean))];
-        return days.length > 1 ? `${days[0]} – ${days[days.length - 1]}` : (days[0] || '');
-    }
-
-    // Returns a tier label + CSS modifier based on hit rate, volume, and ROI.
-    function pickerTier(record) {
-        if (!record || record.hit_rate === null) return null;
-        const rate       = record.hit_rate;
-        const decidable  = record.wins + record.losses;
-        const profitable = record.roi !== null && record.roi > 0;
-        if (rate >= 0.60 && decidable >= 20 && profitable) return { label: 'Sharp',    mod: 'sharp' };
-        if (rate >= 0.55 && decidable >= 10 && profitable) return { label: 'Solid',    mod: 'solid' };
-        if (rate >= 0.50 && decidable >= 10)               return { label: 'Trending', mod: 'trending' };
-        return { label: 'Rookie', mod: 'rookie' };
-    }
-
-    function pickRecordBadge(record) {
-        if (!record || record.hit_rate === null) return '';
-        const pct  = Math.round(record.hit_rate * 100);
-        const tier = pickerTier(record);
-        return `<span class="pick-record" title="${record.wins}W · ${record.losses}L · ${pct}% hit rate">
-            <span class="pick-record__stat">${record.wins}W&ndash;${record.losses}L</span>
-            <span class="pick-record__rate">${pct}%</span>
-            ${tier ? `<span class="pick-record__tier pick-record__tier--${escHtml(tier.mod)}">${escHtml(tier.label)}</span>` : ''}
-        </span>`;
-    }
-
-    const HEART_EMPTY  = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-    const HEART_FILLED = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-
-    function savedKey(row) {
-        return `${row.event_id}|${(row.player || '').toLowerCase()}|${row.market_key}|${row.direction || 'over'}`;
-    }
-
-    function saveBtnHtml(row) {
-        if (plan !== 'sharp' || isOwnProfile) return '';
-        if (row.result) return '';
-        const eligible = row.game_start_time && new Date(row.game_start_time + 'Z').getTime() > Date.now();
-        if (!eligible) return '';
-        const key   = savedKey(row);
-        const wlId  = mySavedProps.get(key) ?? null;
-        const saved = wlId !== null;
-        return `<button class="feed-item__save-btn${saved ? ' is-saved' : ''}" title="${saved ? 'Remove from watchlist' : 'Save to my watchlist'}"
-            data-event-id="${escHtml(row.event_id)}"
-            data-sport="${escHtml(row.sport)}"
-            data-player="${escHtml(row.player)}"
-            data-market-key="${escHtml(row.market_key)}"
-            data-market-label="${escHtml(row.market_label)}"
-            data-line="${escHtml(row.line)}"
-            data-direction="${escHtml(row.direction)}"
-            data-odds="${escHtml(row.odds)}"
-            data-book="${escHtml(row.book)}"
-            data-matchup="${escHtml(row.matchup)}"
-            data-all-books="${escHtml(row.all_books || '[]')}"
-            data-wl-id="${wlId ?? ''}">${saved ? HEART_FILLED : HEART_EMPTY}</button>`;
-    }
-
-    function loadProps(off) {
-        if (loading) return;
-        loading = true;
-        loadMore.disabled    = true;
-        loadMore.textContent = 'Loading…';
-        fetch(ajaxUrl, {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body:    new URLSearchParams({ action: 'statsight_community_profile', nonce, profile_user_id: profileUserId, offset: off }),
-        })
-            .then(r => r.json())
-            .then(function (json) {
-                loading              = false;
-                loadMore.disabled    = false;
-                loadMore.textContent = 'Load more';
-                if (!json.success) {
-                    propsEl.innerHTML = '<p class="community-loading">Failed to load.</p>';
-                    return;
-                }
-
-                const { props, is_following, pick_record, collections } = json.data;
-
-                // Set follow button state once we have data.
-                const followBtn = document.getElementById('profile-follow-btn');
-                if (followBtn && off === 0) {
-                    followBtn.classList.toggle('is-following', is_following);
-                    followBtn.textContent = is_following ? 'Following' : 'Follow';
-                }
-
-                // Inject pick record badge into profile header on first load.
-                if (off === 0 && pick_record) {
-                    const badgeEl = document.getElementById('profile-pick-record');
-                    if (badgeEl) badgeEl.innerHTML = pickRecordBadge(pick_record);
-                }
-
-                // Render collections tab on first load.
-                if (off === 0) {
-                    propsEl.innerHTML = '';
-                    if (collections && collections.length > 0) {
-                        const section = document.createElement('div');
-                        const shareIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`;
-                        const profileUrl = window.location.origin + window.location.pathname;
-
-                        section.className = 'profile-collections';
-                        section.innerHTML = collections.map(function (c) {
-                            const all  = c.legs || [];
-                            const legs = all.map(l =>
-                                `<li class="profile-collection__leg">
-                                    <div class="profile-collection__leg-main">
-                                        <span class="profile-collection__leg-player">${escHtml(l.player)}</span>
-                                        <span class="profile-collection__leg-line">${fmtDir(l.direction)} ${escHtml(l.line)} ${escHtml(l.market_label)}</span>
-                                        <span class="profile-collection__leg-odds">${fmtOdds(l.odds)}</span>
-                                        ${legResultBadge(l)}
-                                    </div>
-                                    <div class="profile-collection__leg-game">${escHtml(l.matchup || '')}${l.game_start_time ? ` &middot; ${escHtml(fmtGameTime(l.game_start_time))}` : ''}</div>
-                                </li>`
-                            ).join('');
-                            const status = collectionStatus(all);
-                            const date   = collectionDate(all);
-                            return `<div class="profile-collection" data-collection-id="${escHtml(c.id)}">
-                                <div class="profile-collection__header" role="button" tabindex="0" aria-expanded="false">
-                                    <span class="profile-collection__name">${escHtml(c.name)}</span>
-                                    ${date ? `<span class="profile-collection__date">${escHtml(date)}</span>` : ''}
-                                    ${status ? `<span class="wl-result-badge wl-result-badge--${status.mod}">${escHtml(status.label)}</span>` : ''}
-                                    <span class="profile-collection__count">${all.length} prop${all.length !== 1 ? 's' : ''}</span>
-                                    <button class="profile-collection__share" title="Copy link" data-collection-id="${escHtml(c.id)}" aria-label="Copy shareable link">${shareIcon}</button>
-                                    <span class="profile-collection__chevron" aria-hidden="true"></span>
-                                </div>
-                                <ul class="profile-collection__legs" hidden>${legs}</ul>
-                            </div>`;
-                        }).join('');
-                        collectionsEl.innerHTML = '';
-                        collectionsEl.appendChild(section);
-
-                        function toggleCollection(header) {
-                            const expanded = header.getAttribute('aria-expanded') === 'true';
-                            header.setAttribute('aria-expanded', String(!expanded));
-                            header.nextElementSibling.hidden = expanded;
-                        }
-
-                        section.addEventListener('click', function (e) {
-                            // Share button — copy link, don't expand.
-                            const shareBtn = e.target.closest('.profile-collection__share');
-                            if (shareBtn) {
-                                e.stopPropagation();
-                                const url = profileUrl + '?collection=' + shareBtn.dataset.collectionId;
-                                navigator.clipboard.writeText(url).then(function () {
-                                    const orig = shareBtn.innerHTML;
-                                    shareBtn.textContent = 'Copied!';
-                                    setTimeout(function () { shareBtn.innerHTML = orig; }, 2000);
-                                });
-                                return;
-                            }
-                            const header = e.target.closest('.profile-collection__header');
-                            if (header) toggleCollection(header);
-                        });
-
-                        section.addEventListener('keydown', function (e) {
-                            if (e.key !== 'Enter' && e.key !== ' ') return;
-                            const header = e.target.closest('.profile-collection__header');
-                            if (header) { e.preventDefault(); toggleCollection(header); }
-                        });
-
-                        // Auto-open collection if ?collection= is in the URL.
-                        const targetId = new URLSearchParams(window.location.search).get('collection');
-                        if (targetId) {
-                            const card = section.querySelector(`[data-collection-id="${CSS.escape(targetId)}"]`);
-                            if (card) {
-                                const header = card.querySelector('.profile-collection__header');
-                                header.setAttribute('aria-expanded', 'true');
-                                card.querySelector('.profile-collection__legs').hidden = false;
-                                card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }
-                        }
-                    } else {
-                        collectionsEl.innerHTML = '<div class="community-empty"><p>No collections yet.</p></div>';
-                    }
-                }
-
-                if (props.length === 0) {
-                    loadMore.hidden = true;
-                    if (off === 0) {
-                        propsEl.innerHTML = '<div class="community-empty"><p>No props on this watchlist yet.</p></div>';
-                    }
-                    return;
-                }
-
-                props.forEach(function (row) {
-                    const item = document.createElement('div');
-                    item.className = 'feed-item';
-                    item.innerHTML = `
-                        <div class="feed-item__prop" style="padding-left:0">
-                            <span class="feed-item__player">${escHtml(row.player)}</span>
-                            <span class="feed-item__market">${escHtml(row.market_label)}</span>
-                            <span class="feed-item__line">${fmtDir(row.direction)} ${escHtml(row.line)}</span>
-                            <span class="feed-item__odds">${fmtOdds(row.odds)}</span>
-                            <span class="feed-item__book">${escHtml(BOOK_LABELS[row.book] || row.book)}</span>
-                            ${legResultBadge(row)}
-                            ${!isOwnProfile ? saveBtnHtml(row) : ''}
-                        </div>
-                        <div class="feed-item__matchup" style="padding-left:0">${escHtml(row.matchup)} &middot; ${timeAgo(row.added_at)}</div>`;
-                    propsEl.appendChild(item);
-                });
-
-                offset = off + props.length;
-                loadMore.hidden = props.length < 20;
-            })
-            .catch(function () {
-                loading              = false;
-                loadMore.disabled    = false;
-                loadMore.textContent = 'Load more';
-                propsEl.innerHTML = '<p class="community-loading">Failed to load.</p>';
-            });
-    }
-
-    loadMore.addEventListener('click', function () { loadProps(offset); });
-    loadProps(0);
-
-    // ── Follow / Unfollow ─────────────────────────────────────────────────
-    const followBtn = document.getElementById('profile-follow-btn');
-    if (followBtn) {
-        followBtn.addEventListener('click', function () {
-            const isFollowing = followBtn.classList.contains('is-following');
-
-            // Optimistic update — apply immediately, revert on failure
-            followBtn.disabled = true;
-            followBtn.classList.toggle('is-following', !isFollowing);
-            followBtn.textContent = isFollowing ? 'Follow' : 'Following';
-
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_follow', nonce, user_id: profileUserId, action_type: isFollowing ? 'unfollow' : 'follow' }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    followBtn.disabled = false;
-                    if (!json.success) {
-                        // Revert on failure
-                        followBtn.classList.toggle('is-following', isFollowing);
-                        followBtn.textContent = isFollowing ? 'Following' : 'Follow';
-                    }
-                })
-                .catch(function () {
-                    // Revert on network error
-                    followBtn.disabled = false;
-                    followBtn.classList.toggle('is-following', isFollowing);
-                    followBtn.textContent = isFollowing ? 'Following' : 'Follow';
-                });
-        });
-    }
-
-    // ── Save prop from profile page ───────────────────────────────────────
-    if (plan === 'sharp' && !isOwnProfile) {
-        document.addEventListener('click', function (e) {
-            const btn = e.target.closest('.feed-item__save-btn');
-            if (!btn || btn.disabled) return;
-
-            const d       = btn.dataset;
-            const key     = `${d.eventId}|${(d.player || '').toLowerCase()}|${d.marketKey}|${d.direction || 'over'}`;
-            const isSaved = btn.classList.contains('is-saved');
-            const wlId    = d.wlId ? parseInt(d.wlId, 10) : null;
-
-            btn.disabled  = true;
-            btn.classList.toggle('is-saved', !isSaved);
-            btn.title     = isSaved ? 'Save to my watchlist' : 'Remove from watchlist';
-            btn.innerHTML = isSaved ? HEART_EMPTY : HEART_FILLED;
-
-            if (isSaved && wlId) {
-                mySavedProps.delete(key);
-                fetch(ajaxUrl, {
-                    method:  'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body:    new URLSearchParams({ action: 'statsight_watchlist_remove', nonce: wlNonce, id: wlId }),
-                })
-                    .then(r => r.json())
-                    .then(function (json) {
-                        btn.disabled = false;
-                        if (!json.success) {
-                            mySavedProps.set(key, wlId);
-                            btn.classList.add('is-saved');
-                            btn.title = 'Remove from watchlist';
-                            btn.innerHTML = HEART_FILLED;
-                            btn.dataset.wlId = wlId;
-                        } else {
-                            btn.dataset.wlId = '';
-                        }
-                    })
-                    .catch(function () {
-                        btn.disabled = false;
-                        mySavedProps.set(key, wlId);
-                        btn.classList.add('is-saved');
-                        btn.title = 'Remove from watchlist';
-                        btn.innerHTML = HEART_FILLED;
-                        btn.dataset.wlId = wlId;
-                    });
-            } else {
-                fetch(ajaxUrl, {
-                    method:  'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body:    new URLSearchParams({
-                        action:       'statsight_watchlist_add',
-                        nonce:        wlNonce,
-                        event_id:     d.eventId,
-                        sport:        d.sport,
-                        player:       d.player,
-                        market_key:   d.marketKey,
-                        market_label: d.marketLabel,
-                        line:         d.line,
-                        direction:    d.direction,
-                        odds:         d.odds,
-                        book:         d.book,
-                        matchup:      d.matchup,
-                        all_books:    d.allBooks,
-                    }),
-                })
-                    .then(r => r.json())
-                    .then(function (json) {
-                        btn.disabled = false;
-                        if (json.success) {
-                            const newId = json.data.id;
-                            mySavedProps.set(key, newId);
-                            btn.dataset.wlId = newId;
-                        } else {
-                            mySavedProps.delete(key);
-                            btn.classList.remove('is-saved');
-                            btn.title = 'Save to my watchlist';
-                            btn.innerHTML = HEART_EMPTY;
-                        }
-                    })
-                    .catch(function () {
-                        btn.disabled = false;
-                        mySavedProps.delete(key);
-                        btn.classList.remove('is-saved');
-                        btn.title = 'Save to my watchlist';
-                        btn.innerHTML = HEART_EMPTY;
-                    });
-            }
-        });
-    }
-
-}());
-</script>
-
-<?php
-// ── Community list (tabs) view ─────────────────────────────────────────────
-else :
-?>
-
-<div class="community-page">
-
-    <div class="community-header container">
-        <h1 class="community-title">Community</h1>
-        <p class="community-subtitle">See what other bettors are tracking and follow the sharpest watchlists.</p>
-    </div>
-
-    <div class="community-body container">
-
-        <?php if ( ! $is_loggedin ) : ?>
-        <div class="community-gate">
-            <p>Please <a href="<?php echo esc_url( wc_get_page_permalink( 'myaccount' ) ); ?>">log in</a> to view the community.</p>
-        </div>
-        <?php else : ?>
-
-        <!-- Tabs -->
-        <div class="community-tabs">
-            <button class="community-tab-btn is-active" data-tab="discover">Discover</button>
-            <button class="community-tab-btn" data-tab="following">Following</button>
-            <button class="community-tab-btn" data-tab="leaderboard">Leaderboard</button>
-        </div>
-
-        <!-- Following tab -->
-        <div class="community-panel" id="community-panel-following">
-            <?php if ( $plan !== 'sharp' ) : ?>
-            <div class="community-gate">
-                <p>The Following feed is available on the <strong>Sharp</strong> plan.</p>
-                <a href="<?php echo esc_url( home_url( '/#pricing' ) ); ?>" class="acct-btn acct-btn--primary">Upgrade</a>
+    // ── Hub ──────────────────────────────────────────────────────────────
+    function hubHead() {
+        const pub = HUB && HUB.me.public;
+        const nF = HUB ? Object.keys(FOLLOW).length ? countFollowing() : HUB.following : 0;
+        const tab = (k, l, n) => `<button type="button" class="cmx-tab${S.tab === k ? ' is-on' : ''}" role="tab" aria-selected="${S.tab === k}" data-act="tab" data-v="${k}">${l}${n ? `<span>${n}</span>` : ''}</button>`;
+        return `<div class="cmx-head">
+                <div class="cmx-head__text"><h1 class="cmx-title">Community</h1><p class="cmx-sub">Follow bettors with a real, graded record — and add their picks to your watchlist.</p></div>
+                ${HUB ? `<div class="cmx-priv"><span>Your record is <b class="${pub ? 'is-pos' : ''}">${pub ? 'public' : 'private'}</b></span><button type="button" data-act="privacy" title="${pub ? 'Hide your watchlist and record from Community' : 'Show your watchlist and record in Community, so people can follow you and you can be ranked'}">${pub ? 'Make private' : 'Make public'}</button></div>` : ''}
             </div>
-            <?php else : ?>
-            <div id="following-feed">
-                <p class="community-loading">Loading&hellip;</p>
-            </div>
-            <button class="community-load-more" id="following-load-more" hidden>Load more</button>
-            <?php endif; ?>
-        </div>
-
-        <!-- Discover tab -->
-        <div class="community-panel is-active" id="community-panel-discover">
-            <div class="community-search">
-                <input
-                    type="search"
-                    class="community-search__input"
-                    id="discover-search"
-                    placeholder="Search by name or username&hellip;"
-                    autocomplete="off"
-                >
-            </div>
-            <div id="discover-list">
-                <p class="community-loading">Loading&hellip;</p>
-            </div>
-        </div>
-
-        <!-- Leaderboard tab -->
-        <div class="community-panel" id="community-panel-leaderboard">
-            <div id="leaderboard-list">
-                <p class="community-loading">Loading&hellip;</p>
-            </div>
-        </div>
-
-        <?php endif; ?>
-
-    </div>
-</div>
-
-<script>
-(function () {
-    'use strict';
-
-    const BOOK_LABELS = <?php echo wp_json_encode( statsight_get_book_labels() ); ?>;
-
-    function escHtml(s) {
-        return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+            <div class="cmx-tabs" role="tablist">${tab('discover', 'Discover')}${tab('following', 'Following', nF)}${tab('leaderboard', 'Leaderboard')}</div>`;
     }
-
-    function pickerTier(record) {
-        if (!record || record.hit_rate === null) return null;
-        const rate       = record.hit_rate;
-        const decidable  = record.wins + record.losses;
-        const profitable = record.roi !== null && record.roi > 0;
-        if (rate >= 0.60 && decidable >= 20 && profitable) return { label: 'Sharp',    mod: 'sharp' };
-        if (rate >= 0.55 && decidable >= 10 && profitable) return { label: 'Solid',    mod: 'solid' };
-        if (rate >= 0.50 && decidable >= 10)               return { label: 'Trending', mod: 'trending' };
-        return { label: 'Rookie', mod: 'rookie' };
+    function countFollowing() {
+        // The server count, adjusted by follows/unfollows made on this page.
+        let n = HUB.following;
+        Object.entries(FOLLOW).forEach(([id, on]) => { if (on !== BASE_FOLLOW[id]) n += on ? 1 : -1; });
+        return Math.max(0, n);
     }
+    const BASE_FOLLOW = {};   // follow state as first loaded, for the tab count
+    function noteFollow(rows) { (rows || []).forEach(p => { if (!(p.id in BASE_FOLLOW)) BASE_FOLLOW[p.id] = !!p.following; }); }
 
-    function pickRecordBadge(record) {
-        if (!record || record.hit_rate === null) return '';
-        const pct  = Math.round(record.hit_rate * 100);
-        const tier = pickerTier(record);
-        return `<span class="pick-record" title="${record.wins}W · ${record.losses}L · ${pct}% hit rate">
-            <span class="pick-record__stat">${record.wins}W&ndash;${record.losses}L</span>
-            <span class="pick-record__rate">${pct}%</span>
-            ${tier ? `<span class="pick-record__tier pick-record__tier--${escHtml(tier.mod)}">${escHtml(tier.label)}</span>` : ''}
-        </span>`;
-    }
-
-    const ajaxUrl    = <?php echo wp_json_encode( admin_url( 'admin-ajax.php' ) ); ?>;
-    const nonce      = <?php echo wp_json_encode( $nonce ); ?>;
-    const plan       = <?php echo wp_json_encode( $plan ); ?>;
-    const myAcctUrl  = <?php echo wp_json_encode( wc_get_page_permalink( 'myaccount' ) ); ?>;
-    const profileBase = <?php echo wp_json_encode( home_url( '/community/user/' ) ); ?>;
-
-    <?php if ( $is_loggedin && $plan === 'sharp' ) :
-        global $wpdb;
-        $wl_table = $wpdb->prefix . 'statsight_watchlist';
-        $my_saved = $wpdb->get_results( $wpdb->prepare(
-            "SELECT id, event_id, player, market_key, direction FROM {$wl_table} WHERE user_id = %d",
-            $viewer_id
-        ), ARRAY_A );
-        // Map: "event_id|player|market_key|direction" => watchlist row id
-        $saved_map = [];
-        foreach ( $my_saved as $r ) {
-            $key = $r['event_id'] . '|' . strtolower( $r['player'] ) . '|' . $r['market_key'] . '|' . $r['direction'];
-            $saved_map[ $key ] = (int) $r['id'];
-        }
-    ?>
-    // Map of props already in the current user's watchlist: "event_id|player|market_key|direction" => watchlist id
-    const mySavedProps = new Map(<?php echo wp_json_encode( array_map( null, array_keys( $saved_map ), array_values( $saved_map ) ) ); ?>);
-    <?php else : ?>
-    const mySavedProps = new Map();
-    <?php endif; ?>
-
-    <?php if ( ! $is_loggedin ) : ?>
-    return;
-    <?php endif; ?>
-
-    // ── Tab switching ─────────────────────────────────────────────────────────
-    const tabBtns = document.querySelectorAll('.community-tab-btn');
-    const panels  = document.querySelectorAll('.community-panel');
-    let leaderboardLoaded = false;
-
-    tabBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            tabBtns.forEach(b => b.classList.remove('is-active'));
-            panels.forEach(p => p.classList.remove('is-active'));
-            btn.classList.add('is-active');
-            document.getElementById('community-panel-' + btn.dataset.tab).classList.add('is-active');
-            if (btn.dataset.tab === 'leaderboard' && !leaderboardLoaded) {
-                leaderboardLoaded = true;
-                loadLeaderboard();
-            }
-        });
-    });
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
-    function timeAgo(dateStr) {
-        const diff = Math.floor((Date.now() - new Date(dateStr + 'Z').getTime()) / 1000);
-        if (diff < 60)    return 'just now';
-        if (diff < 3600)  return Math.floor(diff / 60) + 'm ago';
-        if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
-        return Math.floor(diff / 86400) + 'd ago';
-    }
-
-    function avatar(name) {
-        return `<span class="community-avatar">${escHtml(String(name || '?')[0].toUpperCase())}</span>`;
-    }
-
-    function fmtOdds(n) {
-        n = parseInt(n, 10);
-        return isNaN(n) ? '—' : (n > 0 ? '+' + n : String(n));
-    }
-
-    function fmtDir(dir) {
-        return dir === 'under' ? 'Under' : 'Over';
-    }
-
-    const SCORER_MARKETS = ['player_anytime_td', 'player_1st_td', 'player_last_td', 'player_goal_scorer_anytime',
-        'player_goal_scorer_first', 'player_goal_scorer_last', 'player_first_goal_scorer', 'player_last_goal_scorer'];
-
-    /** Hit / Miss / Push badge with the actual stat once graded; Live once the game has started (same as the profile view). */
-    function legResultBadge(l) {
-        if (l.result) {
-            const isScorer = SCORER_MARKETS.includes((l.market_key || '').replace(/_alternate$/, ''));
-            const actual   = l.actual_stat == null ? '' : (isScorer ? (Number(l.actual_stat) === 1 ? 'Scored' : 'No score') : String(Number(l.actual_stat)));
-            const label    = { win: 'Hit', loss: 'Miss', push: 'Push' }[l.result] || l.result;
-            return `<span class="wl-result-badge wl-result-badge--${escHtml(l.result)}" title="${actual ? 'Actual: ' + escHtml(actual) : ''}">${escHtml(label)}${actual ? ' &middot; ' + escHtml(actual) : ''}</span>`;
-        }
-        const start = l.game_start_time ? new Date(String(l.game_start_time).replace(' ', 'T') + 'Z') : null;
-        return start && start < new Date() ? '<span class="wl-result-badge wl-result-badge--progress">Live</span>' : '';
-    }
-
-    function savedKey(row) {
-        return `${row.event_id}|${(row.player || '').toLowerCase()}|${row.market_key}|${row.direction || 'over'}`;
-    }
-
-    const HEART_EMPTY  = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-    const HEART_FILLED = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-
-    function triggerHeartPop(btn) {
-        btn.classList.remove('feed-item__save-btn--pop');
-        void btn.offsetWidth; // force reflow so animation restarts
-        btn.classList.add('feed-item__save-btn--pop');
-        btn.addEventListener('animationend', () => btn.classList.remove('feed-item__save-btn--pop'), { once: true });
-    }
-
-    function saveBtnHtml(row) {
-        if (row.result) return '';
-        const eligible = row.game_start_time && new Date(row.game_start_time + 'Z').getTime() > Date.now();
-        if (!eligible) return '';
-        const key     = savedKey(row);
-        const wlId    = mySavedProps.get(key) ?? null;
-        const saved   = wlId !== null;
-        return `<button class="feed-item__save-btn${saved ? ' is-saved' : ''}" title="${saved ? 'Remove from watchlist' : 'Save to my watchlist'}"
-            data-event-id="${escHtml(row.event_id)}"
-            data-sport="${escHtml(row.sport)}"
-            data-player="${escHtml(row.player)}"
-            data-market-key="${escHtml(row.market_key)}"
-            data-market-label="${escHtml(row.market_label)}"
-            data-line="${escHtml(row.line)}"
-            data-direction="${escHtml(row.direction)}"
-            data-odds="${escHtml(row.odds)}"
-            data-book="${escHtml(row.book)}"
-            data-matchup="${escHtml(row.matchup)}"
-            data-all-books="${escHtml(row.all_books || '[]')}"
-            data-wl-id="${wlId ?? ''}">${saved ? HEART_FILLED : HEART_EMPTY}</button>`;
-    }
-
-    // ── Following feed ────────────────────────────────────────────────────────
-    <?php if ( $plan === 'sharp' ) : ?>
-    const feedEl    = document.getElementById('following-feed');
-    const loadMore  = document.getElementById('following-load-more');
-    let   feedOffset  = 0;
-    let   feedLoading = false;
-
-    function loadFeed(offset) {
-        if (feedLoading) return;
-        feedLoading          = true;
-        loadMore.disabled    = true;
-        loadMore.textContent = 'Loading…';
-        fetch(ajaxUrl, {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body:    new URLSearchParams({ action: 'statsight_community_feed', nonce, offset }),
-        })
-            .then(r => r.json())
-            .then(function (json) {
-                feedLoading          = false;
-                loadMore.disabled    = false;
-                loadMore.textContent = 'Load more';
-                if (!json.success) return;
-                const rows         = json.data.rows ?? [];
-                const pickRecords  = json.data.pick_records ?? {};
-
-                if (rows.length === 0) {
-                    loadMore.hidden = true;
-                    if (offset === 0) {
-                        feedEl.innerHTML = `
-                            <div class="community-empty">
-                                <p>You're not following anyone yet.</p>
-                                <p>Head to <button class="community-inline-tab-btn" data-tab="discover">Discover</button> to find public watchlists to follow.</p>
-                            </div>`;
-                        feedEl.querySelector('.community-inline-tab-btn')?.addEventListener('click', function () {
-                            document.querySelector('.community-tab-btn[data-tab="discover"]')?.click();
-                        });
-                    }
-                    return;
-                }
-
-                if (offset === 0) feedEl.innerHTML = '';
-
-                rows.forEach(function (row) {
-                    const record = pickRecords[row.user_id] ?? null;
-                    const item = document.createElement('div');
-                    item.className = 'feed-item';
-                    item.innerHTML = `
-                        <div class="feed-item__user">
-                            <a href="${escHtml(profileBase + row.user_id + '/')}" class="feed-item__user-link">
-                                ${avatar(row.display_name)}
-                                <span class="feed-item__name">${escHtml(row.display_name)}</span>
-                            </a>
-                            ${pickRecordBadge(record)}
-                            <span class="feed-item__time">${timeAgo(row.added_at)}</span>
-                        </div>
-                        <div class="feed-item__prop">
-                            <span class="feed-item__player">${escHtml(row.player)}</span>
-                            <span class="feed-item__market">${escHtml(row.market_label)}</span>
-                            <span class="feed-item__line">${fmtDir(row.direction)} ${escHtml(row.line)}</span>
-                            <span class="feed-item__odds">${fmtOdds(row.odds)}</span>
-                            <span class="feed-item__book">${escHtml(BOOK_LABELS[row.book] || row.book)}</span>
-                            ${legResultBadge(row)}
-                            ${saveBtnHtml(row)}
-                        </div>
-                        <div class="feed-item__matchup">${escHtml(row.matchup)}</div>`;
-                    feedEl.appendChild(item);
-                });
-
-                feedOffset = offset + rows.length;
-                loadMore.hidden = rows.length < 20;
-            })
-            .catch(function () {
-                feedLoading          = false;
-                loadMore.disabled    = false;
-                loadMore.textContent = 'Load more';
-            });
-    }
-
-    loadMore.addEventListener('click', function () { loadFeed(feedOffset); });
-    loadFeed(0);
-    <?php endif; ?>
-
-    // ── Discover ──────────────────────────────────────────────────────────────
-    const discoverEl  = document.getElementById('discover-list');
-    const searchInput = document.getElementById('discover-search');
-    let   allUsers    = [];
-
-    function renderDiscover(users) {
-        if (users.length === 0) {
-            discoverEl.innerHTML = `
-                <div class="community-empty">
-                    <p>No results found.</p>
-                </div>`;
-            return;
-        }
-
-        discoverEl.innerHTML = '';
-        users.forEach(function (u) {
-            const card = document.createElement('div');
-            card.className = 'discover-card';
-            card.dataset.userId = u.user_id;
-
-            card.innerHTML = `
-                <a href="${escHtml(profileBase + u.user_id + '/')}" class="discover-card__left">
-                    ${avatar(u.display_name)}
-                    <div class="discover-card__info">
-                        <span class="discover-card__name">${escHtml(u.display_name)}</span>
-                        <span class="discover-card__meta">${u.watchlist_count} prop${u.watchlist_count === 1 ? '' : 's'} tracked</span>
-                        ${pickRecordBadge(u.pick_record)}
-                    </div>
-                </a>
-                <button class="discover-card__follow-btn${u.is_following ? ' is-following' : ''}" data-user-id="${escHtml(u.user_id)}">
-                    ${u.is_following ? 'Following' : 'Follow'}
-                </button>`;
-
-            discoverEl.appendChild(card);
-        });
-    }
-
-    function loadDiscover() {
-        fetch(ajaxUrl, {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body:    new URLSearchParams({ action: 'statsight_community_discover', nonce }),
-        })
-            .then(r => r.json())
-            .then(function (json) {
-                if (!json.success) return;
-                allUsers = json.data;
-
-                if (allUsers.length === 0) {
-                    discoverEl.innerHTML = `
-                        <div class="community-empty">
-                            <p>No public watchlists yet.</p>
-                            <p>Be the first — enable yours in <a href="${escHtml(myAcctUrl)}">Account Settings</a>.</p>
-                        </div>`;
-                    return;
-                }
-
-                renderDiscover(allUsers);
-            })
-            .catch(function () {
-                discoverEl.innerHTML = '<p class="community-loading">Failed to load.</p>';
-            });
-    }
-
-    let searchTimer = null;
-
-    searchInput.addEventListener('input', function () {
-        const q = searchInput.value.trim();
-        clearTimeout(searchTimer);
-
-        if (!q) {
-            renderDiscover(allUsers);
-            return;
-        }
-
-        if (q.length < 2) return;
-
-        searchTimer = setTimeout(function () {
-            discoverEl.innerHTML = '<p class="community-loading">Searching&hellip;</p>';
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_community_search', nonce, q }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (!json.success) return;
-                    if (json.data.length === 0) {
-                        discoverEl.innerHTML = '<div class="community-empty"><p>No users found.</p></div>';
-                        return;
-                    }
-                    renderDiscover(json.data);
-                })
-                .catch(function () {
-                    discoverEl.innerHTML = '<p class="community-loading">Search failed.</p>';
-                });
-        }, 350);
-    });
-
-    discoverEl.addEventListener('click', function (e) {
-        const btn = e.target.closest('.discover-card__follow-btn');
-        if (!btn) return;
-
-        const userId      = btn.dataset.userId;
-        const isFollowing = btn.classList.contains('is-following');
-        const actionType  = isFollowing ? 'unfollow' : 'follow';
-
-        // Optimistic update — apply immediately, revert on failure
-        btn.disabled = true;
-        btn.classList.toggle('is-following', !isFollowing);
-        btn.textContent = isFollowing ? 'Follow' : 'Following';
-
-        fetch(ajaxUrl, {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body:    new URLSearchParams({ action: 'statsight_follow', nonce, user_id: userId, action_type: actionType }),
-        })
-            .then(r => r.json())
-            .then(function (json) {
-                btn.disabled = false;
-                if (!json.success) {
-                    btn.classList.toggle('is-following', isFollowing);
-                    btn.textContent = isFollowing ? 'Following' : 'Follow';
-                    return;
-                }
-                // Update local cache so search re-renders correctly.
-                const user = allUsers.find(u => String(u.user_id) === String(userId));
-                if (user) user.is_following = !isFollowing;
-            })
-            .catch(function () {
-                btn.disabled = false;
-                btn.classList.toggle('is-following', isFollowing);
-                btn.textContent = isFollowing ? 'Following' : 'Follow';
-            });
-    });
-
-    loadDiscover();
-
-    // ── Leaderboard ───────────────────────────────────────────────────────────
-    function loadLeaderboard() {
-        const el = document.getElementById('leaderboard-list');
-        fetch(ajaxUrl + '?' + new URLSearchParams({
-            action: 'statsight_get_leaderboard',
-            nonce:  <?php echo wp_json_encode( wp_create_nonce( 'statsight_events' ) ); ?>,
-        }))
-            .then(function (r) { return r.text(); })
-            .then(function (text) {
-                let json;
-                try { json = JSON.parse(text); } catch (e) {
-                    el.innerHTML = '<div class="community-empty"><p>No one on the leaderboard yet — at least 10 settled picks required to qualify.</p></div>';
-                    return;
-                }
-                if (!json.success) {
-                    el.innerHTML = '<div class="community-empty"><p>No one on the leaderboard yet — at least 10 settled picks required to qualify.</p></div>';
-                    return;
-                }
-                if (json.data.length === 0) {
-                    el.innerHTML = '<div class="community-empty"><p>No one on the leaderboard yet — it requires at least 10 settled picks with a public record. Be the first!</p></div>';
-                    return;
-                }
-
-                const rows = json.data.map(function (u, i) {
-                    const pct  = Math.round(u.hit_rate * 100);
-                    const tier = pickerTier(u);
-                    const rank = i + 1;
-                    const rankClass = rank === 1 ? 'leaderboard-row--gold'
-                                    : rank === 2 ? 'leaderboard-row--silver'
-                                    : rank === 3 ? 'leaderboard-row--bronze'
-                                    : '';
-                    return `
-                        <a href="${escHtml(profileBase + u.user_id + '/')}" class="leaderboard-row ${rankClass}">
-                            <span class="leaderboard-row__rank">${rank}</span>
-                            <span class="leaderboard-row__user">
-                                <span class="community-avatar">${escHtml(u.display_name.charAt(0).toUpperCase())}</span>
-                                <span class="leaderboard-row__name">${escHtml(u.display_name)}</span>
-                            </span>
-                            ${tier ? `<span class="pick-record__tier pick-record__tier--${escHtml(tier.mod)}">${escHtml(tier.label)}</span>` : '<span></span>'}
-                            <span class="leaderboard-row__record">${u.wins}W&ndash;${u.losses}L</span>
-                            <span class="leaderboard-row__rate">${pct}%</span>
-                            <span class="leaderboard-row__roi leaderboard-row__roi--${u.roi > 0 ? 'pos' : u.roi < 0 ? 'neg' : 'mid'}">${u.roi === null ? '—' : `${u.roi > 0 ? '+' : ''}${u.roi.toFixed(1)}%`}</span>
-                        </a>`;
-                }).join('');
-
-                el.innerHTML = `
-                    <div class="leaderboard-header">
-                        <span>Rank</span><span>Picker</span><span>Tier</span>
-                        <span>Record</span><span>Hit %</span><span>ROI</span>
-                    </div>
-                    <div class="leaderboard-rows">${rows}</div>
-                    <p class="leaderboard-note">Ranked by ROI (profit per $100 pick). Minimum 10 settled picks (saved before game start) required to appear.</p>`;
-            })
-            .catch(function () {
-                el.innerHTML = '<div class="community-empty"><p>Couldn\'t load the leaderboard right now — try refreshing.</p></div>';
-            });
-    }
-
-    // ── Save prop to own watchlist ────────────────────────────────────────────
-    // Delegated from the whole page so it catches both feed and profile items.
-    <?php if ( $plan === 'sharp' ) : ?>
-    const wlNonce = <?php echo wp_json_encode( wp_create_nonce( 'statsight_events' ) ); ?>;
-
-    document.addEventListener('click', function (e) {
-        const btn = e.target.closest('.feed-item__save-btn');
-        if (!btn || btn.disabled) return;
-
-        const d       = btn.dataset;
-        const key     = `${d.eventId}|${(d.player || '').toLowerCase()}|${d.marketKey}|${d.direction || 'over'}`;
-        const isSaved = btn.classList.contains('is-saved');
-        const wlId    = d.wlId ? parseInt(d.wlId, 10) : null;
-
-        // Optimistic update — flip state immediately.
-        btn.disabled = true;
-        btn.classList.toggle('is-saved', !isSaved);
-        btn.title     = isSaved ? 'Save to my watchlist' : 'Remove from watchlist';
-        btn.innerHTML = isSaved ? HEART_EMPTY : HEART_FILLED;
-        if (!isSaved) triggerHeartPop(btn);
-
-        if (isSaved && wlId) {
-            // Remove from watchlist.
-            mySavedProps.delete(key);
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_watchlist_remove', nonce: wlNonce, id: wlId }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    btn.disabled = false;
-                    if (!json.success) {
-                        // Revert.
-                        mySavedProps.set(key, wlId);
-                        btn.classList.add('is-saved');
-                        btn.title = 'Remove from watchlist';
-                        btn.innerHTML = HEART_FILLED;
-                        btn.dataset.wlId = wlId;
-                    } else {
-                        btn.dataset.wlId = '';
-                    }
-                })
-                .catch(function () {
-                    btn.disabled = false;
-                    mySavedProps.set(key, wlId);
-                    btn.classList.add('is-saved');
-                    btn.title = 'Remove from watchlist';
-                    btn.innerHTML = HEART_FILLED;
-                    btn.dataset.wlId = wlId;
-                });
+    function renderDiscover() {
+        if (!HUB) return '<div class="cmx-empty">Loading…</div>';
+        const searching = S.q.trim() !== '' || S.sport !== '';
+        const chips = SPORT_CHIPS.map(([v, l]) => `<button type="button" class="cmx-chip${S.sport === v ? ' is-on' : ''}" data-act="sport" data-v="${v}">${l}</button>`).join('');
+        let h = `<div class="cmx-controls">
+            <input type="search" id="cmx-q" class="cmx-search" value="${esc(S.q)}" placeholder="Search bettors by name, sport, player or market — e.g. “rebounds”" autocomplete="off" aria-label="Search bettors">
+            <div class="cmx-filters"><div class="cmx-chips">${chips}</div>
+                <button type="button" class="cmx-qual${S.qual ? ' is-on' : ''}" data-act="qual" role="checkbox" aria-checked="${S.qual}" title="Bettors with ${HUB.me.min}+ graded picks in the last 30 days"><span class="cmx-box">${S.qual ? '✓' : ''}</span>${HUB.me.min}+ graded picks only</button>
+                <span class="cmx-count">${HUB.bettors.toLocaleString()} bettor${HUB.bettors === 1 ? '' : 's'} · ${HUB.ranked.toLocaleString()} ranked</span></div></div>`;
+        if (!searching) {
+            h += HUB.sections.map(sec => `<section class="cmx-sec">
+                <div class="cmx-sec__head"><span class="cmx-sec__title">${esc(sec.title)}</span><span class="cmx-sec__sub">${esc(sec.sub)}</span>
+                    ${sec.more === 'board' ? `<button type="button" data-act="tab" data-v="leaderboard">See all ›</button>` : sec.more.startsWith('sport:') ? `<button type="button" data-act="sport" data-v="${esc(sec.more.slice(6))}">See all ${esc(SPORTS[sec.more.slice(6)] || '')} ›</button>` : ''}</div>
+                <div class="cmx-grid">${sec.people.map(card).join('')}</div></section>`).join('');
+            if (!HUB.sections.length) h += `<div class="cmx-empty">No public records yet. Make yours public and be the first on the board.</div>`;
+            h += `<button type="button" class="cmx-cta" data-act="tab" data-v="leaderboard"><span><b>${HUB.ranked ? `Browse all ${HUB.ranked.toLocaleString()} ranked bettors` : 'See the leaderboard'}</b> <span class="cmx-dim">— filter by period and stat</span></span><span class="cmx-link">Leaderboard ›</span></button>`;
         } else {
-            // Save to watchlist.
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({
-                    action:       'statsight_watchlist_add',
-                    nonce:        wlNonce,
-                    event_id:     d.eventId,
-                    sport:        d.sport,
-                    player:       d.player,
-                    market_key:   d.marketKey,
-                    market_label: d.marketLabel,
-                    line:         d.line,
-                    direction:    d.direction,
-                    odds:         d.odds,
-                    book:         d.book,
-                    matchup:      d.matchup,
-                    all_books:    d.allBooks,
-                }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    btn.disabled = false;
-                    if (json.success) {
-                        const newId = json.data.id;
-                        mySavedProps.set(key, newId);
-                        btn.dataset.wlId = newId;
-                    } else {
-                        // Revert.
-                        mySavedProps.delete(key);
-                        btn.classList.remove('is-saved');
-                        btn.title = 'Save to my watchlist';
-                        btn.innerHTML = HEART_EMPTY;
-                    }
-                })
-                .catch(function () {
-                    btn.disabled = false;
-                    mySavedProps.delete(key);
-                    btn.classList.remove('is-saved');
-                    btn.title = 'Save to my watchlist';
-                    btn.innerHTML = HEART_EMPTY;
+            const rows = PEOPLE ? PEOPLE.rows : null;
+            h += `<div class="cmx-results">
+                <div class="cmx-results__head"><span><b>${PEOPLE ? PEOPLE.total : '…'}</b> result${PEOPLE && PEOPLE.total === 1 ? '' : 's'}</span>
+                    ${seg(S.sort, 'sort', [['clv', 'Top CLV'], ['units', 'Most units'], ['followers', 'Most followed']])}</div>
+                <div class="cmx-table"><div class="cmx-table__in cmx-table__in--600">
+                    <div class="cmx-trow cmx-thead cmx-cols-search"><span>BETTOR</span><span>PICKS</span><span>RECORD</span><span>UNITS</span><span>CLV</span><span></span></div>
+                    ${rows == null ? '<div class="cmx-tnote">Searching…</div>' : rows.map(p => `<div class="cmx-trow cmx-cols-search">
+                        <a class="cmx-bettor" href="${esc(profileUrl(p.id))}">${av(p, 28)}<span><b>${esc(p.name)}</b><small>${esc(p.focus || '—')} · ${followers(p).toLocaleString()} followers</small></span></a>
+                        <span class="cmx-mono ${p.n < HUB.me.min ? 'is-amber' : 'cmx-dim2'}" title="${p.n < HUB.me.min ? 'Fewer than ' + HUB.me.min + ' graded picks — small sample' : ''}">${p.n}</span>
+                        <span class="cmx-mono">${p.w}–${p.l}</span>
+                        <span class="cmx-mono cmx-b ${p.units >= 0 ? 'is-pos' : 'is-neg'}">${sg(p.units)}u</span>
+                        <span class="cmx-mono ${pos(p.clv)}">${p.clv == null ? '—' : sg(p.clv) + '%'}</span>
+                        ${followBtn(p)}</div>`).join('')}
+                    ${rows && !rows.length ? `<div class="cmx-tnote">No bettors match. Try a player, market or sport${S.qual ? ' — or untick “' + HUB.me.min + '+ graded picks only”' : ''}.</div>` : ''}
+                </div></div>
+                ${rows && PEOPLE.total > rows.length ? '<button type="button" class="cmx-more" data-act="people-more">Load more</button>' : ''}</div>`;
+        }
+        h += `<p class="cmx-note">Stats are last 30 days, graded at each bettor's saved odds. Only public records are shown.</p>`;
+        return h;
+    }
+
+    function renderFollowing() {
+        if (!FEED) return '<div class="cmx-empty">Loading…</div>';
+        const nF = countFollowing();
+        if (FEED.feed.length) {
+            return `<div class="cmx-feedhead"><span class="cmx-sec__title">OPEN PICKS FROM PEOPLE YOU FOLLOW · ${FEED.feed.length}</span><span class="cmx-sec__sub">Newest first · prices are live</span></div>
+                <div class="cmx-feed">${FEED.feed.map(f => pickRow(f, true)).join('')}</div>${followingList()}`;
+        }
+        if (nF > 0) {
+            return `<div class="cmx-emptycard"><div><b>No open picks right now</b><span>When the ${nF === 1 ? 'bettor' : nF + ' bettors'} you follow save a pick for an upcoming game, it shows up here with a live price.</span></div></div>${followingList()}`;
+        }
+        const sug = FEED.suggest.map(s => `<div class="cmx-sug">${av(s, 28)}<a href="${esc(profileUrl(s.id))}"><b>${esc(s.name)}</b><small class="cmx-mono ${s.units >= 0 ? 'is-pos' : 'is-neg'}">${sg(s.units)}u · ${s.clv == null ? '—' : sg(s.clv) + '%'} CLV</small></a>${followBtn(s)}</div>`).join('');
+        return `<div class="cmx-emptycard"><div><b>You're not following anyone yet</b><span>Follow a few bettors and their open picks land here, with live prices.</span></div>${sug ? `<div class="cmx-sugs">${sug}</div>` : `<button type="button" class="cmx-link" data-act="tab" data-v="discover">Discover bettors ›</button>`}</div>`;
+    }
+    function followingList() {
+        const people = FEED.people.filter(p => following(p));
+        if (!people.length) return '';
+        return `<div class="cmx-flist"><span class="cmx-sec__title">YOU FOLLOW · ${people.length}</span><div class="cmx-flist__row">${people.map(p => `<span class="cmx-fperson"><a href="${esc(profileUrl(p.id))}">${av(p, 28)}<b>${esc(p.name)}</b></a>${followBtn(p, 'quiet')}</span>`).join('')}</div></div>`;
+    }
+
+    function renderBoard() {
+        const B = BOARD;
+        const hd = (k, l) => S.rank === k ? l + ' ▾' : l;
+        let h = `<div class="cmx-boardbar">${seg(S.period, 'period', [['7d', '7d'], ['30d', '30d'], ['season', 'Season']])}
+            ${seg(S.rank, 'rank', [['clv', 'Rank by CLV'], ['units', 'Rank by Units'], ['roi', 'Rank by ROI']])}
+            <span class="cmx-count" title="${S.period === 'season' ? 'Season = the last 12 months' : ''}">Min. ${B ? B.min : '…'} graded picks · public records only</span></div>`;
+        if (!B) return h + '<div class="cmx-empty">Loading…</div>';
+        const you = !B.me.public ? 'Your record is private — make it public to be ranked'
+            : B.me.rank ? `You're ranked #${B.me.rank}` : `Not ranked yet — ${B.me.n} of ${B.min} graded picks`;
+        const pct = Math.min(100, B.me.n / B.min * 100);
+        h += `<div class="cmx-table"><div class="cmx-table__in cmx-table__in--640">
+            <div class="cmx-trow cmx-thead cmx-cols-board"><span>#</span><span>BETTOR</span><span>PICKS</span><span>RECORD</span><span>${hd('units', 'UNITS')}</span><span>${hd('roi', 'ROI')}</span><span title="Closing line value — the best long-run skill signal">${hd('clv', 'CLV')}</span><span></span></div>
+            ${B.rows.map(p => `<div class="cmx-trow cmx-cols-board${following(p) ? ' is-followed' : ''}">
+                <span class="cmx-mono cmx-b" style="color:${p.rank <= 3 ? '#e8eaed' : '#6b717c'}">${p.rank}</span>
+                <a class="cmx-bettor" href="${esc(profileUrl(p.id))}">${av(p, 28)}<span><b>${esc(p.name)}</b><small>${esc(p.focus || '—')}</small></span></a>
+                <span class="cmx-mono cmx-dim2">${p.n}</span><span class="cmx-mono">${p.w}–${p.l}</span>
+                <span class="cmx-mono cmx-b ${p.units >= 0 ? 'is-pos' : 'is-neg'}">${sg(p.units)}u</span>
+                <span class="cmx-mono ${pos(p.roi)}">${p.roi == null ? '—' : sg(p.roi) + '%'}</span>
+                <span class="cmx-mono ${pos(p.clv)}">${p.clv == null ? '—' : sg(p.clv) + '%'}</span>
+                ${p.id === HUB_ME_ID ? '<span></span>' : followBtn(p)}</div>`).join('')}
+            ${!B.rows.length ? `<div class="cmx-tnote">Nobody has ${B.min}+ graded picks in this period yet.</div>` : ''}
+            <div class="cmx-tfoot"><span>${B.total ? `Showing 1–${B.rows.length} of ${B.total} ranked` : ''}</span>${B.total > B.rows.length ? '<button type="button" data-act="board-more">Load more</button>' : ''}</div>
+            <div class="cmx-you"><span class="cmx-mono cmx-dim">${B.me.rank || '—'}</span><span><b>You</b><small>${esc(you)}</small></span>
+                ${B.me.public && !B.me.rank ? `<span class="cmx-you__prog"><i><em style="width:${pct}%"></em></i><span class="cmx-mono">${B.me.n} / ${B.min}</span></span>` : !B.me.public ? '<button type="button" class="cmx-link" data-act="privacy">Make public</button>' : '<span></span>'}</div>
+        </div></div>`;
+        return h;
+    }
+    const HUB_ME_ID = <?php echo (int) get_current_user_id(); ?>;
+
+    // ── Profile ──────────────────────────────────────────────────────────
+    function renderProfile() {
+        const back = `<a class="cmx-back" href="${esc(COMMUNITY)}">← Community</a>`;
+        if (!PROF) return back + '<div class="cmx-empty">Loading…</div>';
+        if (PROF.error) return back + `<div class="cmx-empty">${esc(PROF.error)}</div>`;
+        const p = PROF.person;
+        const tile = (k, v, sub, cls, tip) => `<div class="cmx-tile" title="${esc(tip)}"><span>${k}</span><b class="cmx-mono ${cls}">${v}</b><small>${sub}</small></div>`;
+        const hit = p.n ? Math.round(p.w / p.n * 100) + '% hit rate' : 'No graded picks';
+        const tiles = PROF.record ? `<div class="cmx-tiles">
+            ${tile('Record · 30d', p.n || p.p ? `${p.w}–${p.l}` : '—', hit, '', 'Graded at saved odds; pushes count neither way')}
+            ${tile('Units', p.n ? sg(p.units) + 'u' : '—', '1u per pick', p.n ? (p.units >= 0 ? 'is-pos' : 'is-neg') : '', 'Profit at 1 unit per pick, last 30 days')}
+            ${tile('ROI', p.roi == null ? '—' : sg(p.roi) + '%', 'Per unit risked', pos(p.roi), 'Units ÷ picks')}
+            ${tile('Avg CLV', p.clv == null ? '—' : sg(p.clv) + '%', 'Saved odds vs. closing', pos(p.clv), 'Closing line value: the best long-run skill signal')}</div>`
+            : `<div class="cmx-emptycard"><div><b>Record is private</b><span>${esc(p.name)} shares picks but not their graded record.</span></div></div>`;
+        const tabs = [['open', 'Open picks', PROF.open.length], ['history', 'History', PROF.history_n], ['collections', 'Collections', PROF.collections.length]]
+            .map(([k, l, n]) => `<button type="button" class="cmx-tab${S.pTab === k ? ' is-on' : ''}" role="tab" aria-selected="${S.pTab === k}" data-act="ptab" data-v="${k}">${l}<span>${n}</span></button>`).join('');
+        let body = '';
+        if (S.pTab === 'open') {
+            const tailable = PROF.open.filter(f => !f.mine).length;
+            body = PROF.open.length
+                ? `${!PROF.own ? `<div class="cmx-tailall"><button type="button" class="cmx-primary${tailable ? '' : ' is-done'}" data-act="tail-all">${tailable ? 'Add all to watchlist' : '✓ All on your watchlist'}</button></div>` : ''}
+                   <div class="cmx-feed">${PROF.open.map(f => pickRow(f, false)).join('')}</div>`
+                : `<div class="cmx-empty">No open picks right now.</div>`;
+        } else if (S.pTab === 'history') {
+            const rows = PROF.history.rows;
+            const res = r => r.result === 'win' ? ['Hit', 'is-win'] : r.result === 'loss' ? ['Miss', 'is-loss'] : ['Push', ''];
+            const fin = r => r.actual == null ? '' : r.yesno ? (r.actual >= 1 ? 'Yes' : 'No') : lineText(r.actual);
+            body = !PROF.record ? '' : rows.length ? `<div class="cmx-table"><div class="cmx-table__in cmx-table__in--640">
+                <div class="cmx-trow cmx-thead cmx-cols-hist"><span>DATE</span><span>PICK</span><span>GAME</span><span>ODDS</span><span>BOOK</span><span class="cmx-r">RESULT</span></div>
+                ${rows.map(r => `<div class="cmx-trow cmx-cols-hist"><span class="cmx-dim">${shortDate(r.start)}</span>
+                    <span class="cmx-hpick"><a href="${esc(propHref(r))}">${esc(r.player)}</a><small>${esc(pickText(r))}</small></span>
+                    <span class="cmx-ell cmx-dim2">${esc(r.matchup)}</span><span class="cmx-mono">${fmtO(r.odds)}</span><span class="cmx-dim2 cmx-ell">${esc(bookName(r.book))}</span>
+                    <span class="cmx-res"><b class="cmx-mono">${esc(fin(r))}</b><i class="cmx-pill ${res(r)[1]}">${res(r)[0]}</i></span></div>`).join('')}
+                </div></div>${PROF.history.more ? '<button type="button" class="cmx-more" data-act="hist-more">Load more</button>' : ''}`
+                : `<div class="cmx-empty">No graded picks yet.</div>`;
+        } else {
+            body = PROF.collections.length ? PROF.collections.map(c => {
+                const graded = c.legs.filter(l => l.result && l.result !== 'void' && l.result !== 'push');
+                const hits = graded.filter(l => l.result === 'win').length;
+                const open = !!S.cOpen[c.id];
+                const pill = graded.length ? `<i class="cmx-pill ${hits * 2 > graded.length ? 'is-win' : 'is-loss'} cmx-mono">${hits}/${graded.length} hit</i>` : '<i class="cmx-pill">Pending</i>';
+                return `<div class="cmx-coll">
+                    <button type="button" class="cmx-coll__head" data-act="coll" data-id="${c.id}" aria-expanded="${open}"><b>${esc(c.name)}</b><span>${shortDate(c.created)} · ${c.legs.length} prop${c.legs.length === 1 ? '' : 's'}</span>${pill}<span class="cmx-coll__share" data-act="share">Share</span><i class="cmx-chevd${open ? ' is-open' : ''}"></i></button>
+                    ${open ? c.legs.map(l => `<div class="cmx-coll__leg"><a href="${esc(propHref(l))}">${esc(l.player)}</a><span>${esc(pickText(l))} <span class="cmx-mono cmx-dim">${fmtO(l.odds)}</span></span>
+                        <b class="cmx-mono">${l.actual == null ? '' : l.yesno ? (l.actual >= 1 ? 'Yes' : 'No') : esc(lineText(l.actual))}</b>${l.result === 'win' ? '<i class="cmx-pill is-win">Hit</i>' : l.result === 'loss' ? '<i class="cmx-pill is-loss">Miss</i>' : l.result === 'push' ? '<i class="cmx-pill">Push</i>' : '<i class="cmx-pill">Open</i>'}</div>`).join('') : ''}
+                </div>`;
+            }).join('') : `<div class="cmx-empty">${PROF.own ? 'No collections yet — make them on your Watchlist.' : 'No public collections.'}</div>`;
+        }
+        return `${back}
+            <div class="cmx-phead">${av(p, 64)}
+                <div class="cmx-phead__text"><h1>${esc(p.name)}</h1><span>${followers(p).toLocaleString()} follower${followers(p) === 1 ? '' : 's'}${p.focus ? ' · ' + esc(p.focus) : ''} · joined ${esc(monthYear(p.joined))}</span></div>
+                <div class="cmx-phead__acts">${PROF.own ? '' : followBtn(p, 'primary')}<button type="button" class="cmx-ghost" data-act="share">${S.copied ? '✓ Link copied' : 'Share'}</button></div></div>
+            ${tiles}
+            <div class="cmx-tabs" role="tablist">${tabs}</div>
+            <div class="cmx-pbody">${body}</div>`;
+    }
+
+    // ── Render + load ────────────────────────────────────────────────────
+    function render() {
+        const a = document.activeElement, keep = a && a.id === 'cmx-q' ? [a.selectionStart, a.selectionEnd] : null;
+        if (PROFILE) app.innerHTML = renderProfile();
+        else app.innerHTML = hubHead() + `<div class="cmx-body">${S.tab === 'discover' ? renderDiscover() : S.tab === 'following' ? renderFollowing() : renderBoard()}</div>`;
+        if (keep && $('cmx-q')) { $('cmx-q').focus(); $('cmx-q').setSelectionRange(keep[0], keep[1]); }
+    }
+    function loadHub() {
+        return post('statsight_cm_hub', {}).then(j => { if (j.success) { HUB = j.data; HUB.sections.forEach(s => noteFollow(s.people)); } render(); });
+    }
+    let peopleSeq = 0;
+    function loadPeople(more) {
+        const seq = ++peopleSeq;
+        if (!more) { PEOPLE = null; render(); }
+        return post('statsight_cm_people', { q: S.q.trim(), sport: S.sport, qual: S.qual ? 1 : '', sort: S.sort, offset: more ? PEOPLE.rows.length : 0 }).then(j => {
+            if (seq !== peopleSeq || !j.success) return;
+            noteFollow(j.data.rows);
+            PEOPLE = more ? { total: j.data.total, rows: PEOPLE.rows.concat(j.data.rows) } : j.data;
+            render();
+        });
+    }
+    function loadBoard(more) {
+        if (!more) { BOARD = null; render(); }
+        return post('statsight_cm_board', { period: S.period, rank: S.rank, offset: more ? BOARD.rows.length : 0 }).then(j => {
+            if (!j.success) return;
+            noteFollow(j.data.rows);
+            BOARD = more ? { ...j.data, rows: BOARD.rows.concat(j.data.rows) } : j.data;
+            render();
+        });
+    }
+    function loadFeed() {
+        return post('statsight_cm_feed', {}).then(j => { if (j.success) { FEED = j.data; noteFollow(FEED.people); noteFollow(FEED.suggest); } render(); });
+    }
+    function loadProfile() {
+        return post('statsight_cm_profile', { user: PROFILE }).then(j => {
+            PROF = j.success ? j.data : { error: j.data?.message || 'This profile is private or doesn’t exist.' };
+            if (j.success) noteFollow([PROF.person]);
+            render();
+        }).catch(() => { PROF = { error: 'Couldn’t load this profile. Please refresh.' }; render(); });
+    }
+    function loadTab() {
+        if (S.tab === 'following' && !FEED) loadFeed();
+        if (S.tab === 'leaderboard' && !BOARD) loadBoard();
+        if (S.tab === 'discover' && (S.q.trim() || S.sport) && !PEOPLE) loadPeople();
+    }
+
+    // ── Actions ──────────────────────────────────────────────────────────
+    function findPerson(id) {
+        const lists = [PROF && [PROF.person], HUB && HUB.sections.flatMap(s => s.people), PEOPLE && PEOPLE.rows, BOARD && BOARD.rows, FEED && FEED.people, FEED && FEED.suggest];
+        for (const l of lists) { const p = (l || []).find(x => x && x.id === id); if (p) return p; }
+        return null;
+    }
+    function toggleFollow(id) {
+        const p = findPerson(id);
+        if (!p) return;
+        const on = !following(p);
+        FOLLOW[id] = on;
+        FOLLOWERS[id] = Math.max(0, followers(p) + (on ? 1 : -1));
+        render();
+        post('statsight_cm_follow', { user: id, on: on ? 1 : '' }).then(j => {
+            if (j.success) { FOLLOWERS[id] = j.data.followers; if (S.tab === 'following' && !PROFILE) loadFeed(); else FEED = null; render(); }
+            else { FOLLOW[id] = !on; toast(j.data?.message || 'Couldn’t update follow.'); render(); }
+        });
+    }
+    function allPicks() { return [...(FEED ? FEED.feed : []), ...(PROF ? PROF.open : [])]; }
+    function setMine(srcId, mine) { allPicks().forEach(f => { if (f.id === srcId) f.mine = mine; }); }
+    function tail(ids) {
+        ids = ids.filter(id => !allPicks().find(f => f.id === id && f.mine));
+        if (!ids.length) return;
+        ids.forEach(id => setMine(id, -1));   // optimistic
+        render();
+        post('statsight_cm_tail', { ids: JSON.stringify(ids) }).then(j => {
+            if (!j.success) { ids.forEach(id => setMine(id, null)); toast(j.data?.message || 'Couldn’t add to your watchlist.'); render(); return; }
+            const map = j.data.tailed || {};
+            ids.forEach(id => setMine(id, map[id] || null));
+            const n = Object.keys(map).length;
+            toast(n === ids.length ? (n === 1 ? 'Added to your watchlist at the best price now' : `Added ${n} picks to your watchlist`) : `Added ${n} of ${ids.length} — some games have started or have no price`);
+            render();
+        }).catch(() => { ids.forEach(id => setMine(id, null)); render(); });
+    }
+    function untail(srcId) {
+        const f = allPicks().find(x => x.id === srcId);
+        if (!f || !f.mine || f.mine < 0) return;
+        const mine = f.mine;
+        setMine(srcId, null); render();
+        post('statsight_wl_remove', { ids: JSON.stringify([mine]) }, EV_NONCE).then(j => {
+            if (j.success) toast('Removed from your watchlist'); else { setMine(srcId, mine); render(); }
+        });
+    }
+    let qTimer = null;
+    root.addEventListener('input', e => {
+        if (e.target.id !== 'cmx-q') return;
+        S.q = e.target.value;
+        clearTimeout(qTimer);
+        if (!S.q.trim() && !S.sport) { PEOPLE = null; render(); return; }
+        qTimer = setTimeout(() => loadPeople(), 250);
+    });
+    root.addEventListener('click', e => {
+        const b = e.target.closest('[data-act]');
+        if (!b) {
+            // Whole card opens the profile.
+            const c = e.target.closest('.cmx-card');
+            if (c && !e.target.closest('a,button')) location.href = c.dataset.href;
+            return;
+        }
+        const act = b.dataset.act, v = b.dataset.v, id = b.dataset.id != null ? +b.dataset.id : null;
+        if (act === 'share') { e.stopPropagation(); }
+        switch (act) {
+            case 'tab':
+                if (PROFILE) { location.href = COMMUNITY + '?tab=' + v; break; }
+                S.tab = v; history.replaceState(null, '', v === 'discover' ? COMMUNITY : COMMUNITY + '?tab=' + v);
+                render(); loadTab(); break;
+            case 'sport': S.tab = 'discover'; S.sport = S.sport === v && v ? '' : v; PEOPLE = null; (S.q.trim() || S.sport) ? loadPeople() : render(); window.scrollTo({ top: 0, behavior: 'smooth' }); break;
+            case 'qual': S.qual = !S.qual; if (S.q.trim() || S.sport) loadPeople(); else render(); break;
+            case 'sort': S.sort = v; loadPeople(); break;
+            case 'people-more': loadPeople(true); break;
+            case 'period': S.period = v; loadBoard(); break;
+            case 'rank': S.rank = v; loadBoard(); break;
+            case 'board-more': loadBoard(true); break;
+            case 'follow': e.stopPropagation(); toggleFollow(id); break;
+            case 'privacy': {
+                const on = !(HUB ? HUB.me.public : BOARD && BOARD.me.public);
+                post('statsight_cm_privacy', { public: on ? 1 : '' }).then(j => {
+                    if (!j.success) return;
+                    if (HUB) HUB.me.public = j.data.public;
+                    if (BOARD) BOARD.me.public = j.data.public;
+                    toast(j.data.public ? 'Your watchlist and record are public' : 'Your watchlist and record are private');
+                    render();
                 });
+                break;
+            }
+            case 'tail': { const f = allPicks().find(x => x.id === id); if (f && f.mine) untail(id); else tail([id]); break; }
+            case 'tail-all': tail(PROF.open.filter(f => !f.mine).map(f => f.id)); break;
+            case 'ptab': S.pTab = v; render(); break;
+            case 'coll': if (e.target.closest('[data-act="share"]')) break; S.cOpen[id] = !S.cOpen[id]; render(); break;
+            case 'hist-more':
+                post('statsight_cm_profile', { user: PROFILE, offset: PROF.history.rows.length }).then(j => {
+                    if (j.success) { PROF.history = { rows: PROF.history.rows.concat(j.data.rows), more: j.data.more }; render(); }
+                });
+                break;
+        }
+        if (act === 'share') {
+            const url = PROFILE ? profileUrl(PROFILE) : location.href;
+            (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => {
+                S.copied = true; toast('Link copied'); render();
+                setTimeout(() => { S.copied = false; render(); }, 1800);
+            }).catch(() => toast(url));
         }
     });
-    <?php endif; ?>
 
+    if (PROFILE) { render(); loadProfile(); }
+    else { render(); loadHub().then(loadTab); }
 }());
 </script>
-
-<?php endif; ?>
 
 <?php get_footer(); ?>

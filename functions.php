@@ -11326,3 +11326,4 @@ require_once __DIR__ . '/inc/ai-analysis.php';
 // Props → Arbitrage: arb ages, in-progress hedges, the page's alert switch.
 require_once __DIR__ . '/inc/arbitrage.php';
 require_once __DIR__ . '/inc/watchlist.php';
+require_once __DIR__ . '/inc/community.php';
