@@ -20,8 +20,8 @@ get_header();
 
     <div class="lvt-head">
         <h1 class="lvt-title"><span class="lvt-pulse"></span>Live Tracker</h1>
-        <p class="lvt-sub">Every player in today's live games against his line: where he is, where he's projected to finish, and
-            how he's done against this number lately. Star anyone to keep them on top.</p>
+        <p class="lvt-sub">Players with props in today's live games, against their lines: where they are, where they're projected to
+            finish, and how they've done against this number lately. Star anyone to keep them on top.</p>
     </div>
 
     <div class="lvt-sports" role="tablist" aria-label="Sport">

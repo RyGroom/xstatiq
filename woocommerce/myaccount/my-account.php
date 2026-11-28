@@ -147,7 +147,7 @@ $data = [
         } else if (B.source === 'admin') {
             status = 'Included with your admin account — there’s no subscription or billing.';
         } else {
-            status = 'You’re on the free plan. Upgrade for every sportsbook, alternate lines, alerts and more.';
+            status = 'You’re on the free plan. Upgrade for all the sportsbooks we track, alternate lines, alerts and more.';
             buttons = `<a class="acx-btn acx-btn--primary" href="${esc(D.urls.pricing)}">See plans</a>`;
         }
         const planCard = card(`<div class="acx-plan">
@@ -223,7 +223,7 @@ $data = [
     function renderBooks() {
         const stateGroup = D.books.find(g => g.key === 'state');
         const presets = [stateGroup ? ['state', `Legal in ${esc(D.billing.address.state)} only`] : ['licensed', 'US-licensed only'], ['all', 'Select all'], ['none', 'Clear']];
-        return card(`${head(`My sportsbooks <span class="acx-mono acx-count">${booksOn()} of ${booksAll()}</span>`, '', 'Choose which books show as odds columns and links. Edge, EV and fair odds always use every book.')}
+        return card(`${head(`My sportsbooks <span class="acx-mono acx-count">${booksOn()} of ${booksAll()}</span>`, '', 'Choose which books show as odds columns and links. Edge, EV and fair odds always use every book we track.')}
             <div class="acx-presets">${presets.map(([k, l]) => `<button type="button" class="acx-preset" data-act="books-preset" data-v="${k}">${l}</button>`).join('')}</div>
             ${D.books.map((g, gi) => `<div class="acx-bgroup"><div><span class="acx-label">${esc(g.title)}</span> <span class="acx-help acx-help--sm">${esc(g.sub)}</span></div>
                 <div class="acx-bgrid">${g.books.map((b, bi) => `<button type="button" class="acx-bchip${b.on ? ' is-on' : ''}" data-act="book" data-g="${gi}" data-b="${bi}" role="checkbox" aria-checked="${b.on}"><span class="acx-box">${b.on ? '✓' : ''}</span><span class="acx-ell">${esc(b.name)}</span></button>`).join('')}</div></div>`).join('')}

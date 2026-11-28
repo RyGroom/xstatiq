@@ -558,14 +558,14 @@ function statsight_plan_features(): array {
     return [
         'free'  => [
             'included' => [
-                'All props, all sports',
+                'Props in every sport we cover',
                 'Odds from 3 sportsbooks',
                 'Main lines',
-                'EV% on every prop',
+                'EV% on each prop',
                 'Rosters &amp; injury reports',
             ],
             'locked'   => [
-                'Every sportsbook &amp; alternate lines',
+                'All the sportsbooks we track &amp; alternate lines',
                 'Player intel &amp; hit rates',
                 'Odds history charts',
                 'Best Value finder',
@@ -577,12 +577,12 @@ function statsight_plan_features(): array {
         'pro'   => [
             'included' => [
                 'Everything in Free',
-                'Every sportsbook',
+                'All the sportsbooks we track',
                 'Alternate lines',
                 'Player intel &amp; hit rates',
                 'Odds history charts',
                 'Best Value finder &amp; Market view',
-                'Live Tracker: every live player vs his line',
+                'Live Tracker: live players vs their lines',
                 'AI prop analysis &amp; Ask AI',
                 'Target-odds alerts on any prop',
             ],
@@ -1746,10 +1746,10 @@ function statsight_meta_tags(): void {
     if ( is_404() ) return;
 
     $pages = [
-        'props'          => 'Compare player prop odds across every major US sportsbook, with hit rates, player intel and live stats.',
-        'best-value'     => 'Player props priced better than the no-vig market consensus, ranked by edge across every US sportsbook.',
-        'ask'            => 'Ask an AI analyst about any player, matchup or prop. Answers come from game logs, live odds and our model.',
-        'watchlist'      => 'Track your player prop picks, results and closing line value across every sport.',
+        'props'          => 'Compare player prop odds across major US sportsbooks, with hit rates, player intel and live stats.',
+        'best-value'     => 'Player props priced better than the no-vig market consensus, ranked by edge across the sportsbooks we track.',
+        'ask'            => 'Ask an AI analyst about a player, matchup or prop. Answers come from game logs, live odds and our model.',
+        'watchlist'      => 'Track your player prop picks, results and closing line value across the sports we cover.',
         'community'      => 'See what other bettors are tracking, follow sharp pickers and climb the leaderboard.',
         'pricing'        => 'Free, Pro and Sharp plans for xstatiq player prop odds, hit rates, Best Value and arbitrage tools.',
         'privacy'              => 'How xstatiq collects, uses and protects your information.',

@@ -18,7 +18,7 @@ get_header();
         <div>
             <h1 class="bv-page-title">&#10022; Ask AI</h1>
             <p class="bv-page-subtitle">Ask about a player, a matchup, an injury or tonight&rsquo;s best value. It digs through game logs,
-                live odds at every book, the model&rsquo;s projections and its track record, then gives you a straight answer with the numbers behind it.</p>
+                live odds across the books we track, the model&rsquo;s projections and its track record, then gives you a straight answer with the numbers behind it.</p>
             <?php if ( function_exists( 'statsight_ai_picks_visible' ) && statsight_ai_picks_visible() ) : ?>
                 <p class="bv-page-subtitle"><a href="<?php echo esc_url( home_url( '/ai-picks/' ) ); ?>">See the AI&rsquo;s locked picks and track record &rarr;</a></p>
             <?php endif; ?>
@@ -89,7 +89,7 @@ var statsightAsk = {
         '':  'e.g. Where\u2019s the best price on NHL anytime goal scorers?',
     };
     // what the analyst looks at while it thinks; the real tools used are listed under the answer
-    const STEPS  = ['Reading your question', 'Pulling game logs', 'Checking lines at every book', 'Scanning injury reports', 'Weighing the matchup', 'Writing it up'];
+    const STEPS  = ['Reading your question', 'Pulling game logs', 'Checking lines across books', 'Scanning injury reports', 'Weighing the matchup', 'Writing it up'];
     const SOURCE = {
         find_player: 'Player lookup', player_recent_games: 'Game logs', player_lines_today: 'Model projections',
         slate: 'Slate', team_form: 'Team form', injuries: 'Injuries', model_track_record: 'Track record',

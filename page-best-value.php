@@ -26,7 +26,7 @@ $myaccount_url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permal
     <div class="bvx-title">
         <div class="bvx-title__text">
             <h1 class="bvx-title__h">Best value</h1>
-            <p class="bvx-title__sub">Prices beating the no-vig fair line, across every book. Refreshed every 5 min.</p>
+            <p class="bvx-title__sub">Prices beating the no-vig fair line, across the books we track. Refreshed every 5 min.</p>
         </div>
         <div class="bvx-title__right">
             <span class="bvx-updated" id="bvx-updated"></span>

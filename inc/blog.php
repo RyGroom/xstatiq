@@ -56,8 +56,8 @@ function xq_cta_for( WP_Post $post ): string {
     $cat   = xq_cat( $post );
     $slug  = $cat ? $cat->slug : '';
     $ctas  = [
-        'market-analysis' => [ 'Compare every book’s price', 'See every prop across every major sportsbook, with odds history and line moves.', home_url( '/props/' ), 'Open Props ›' ],
-        'default'         => [ 'See +EV props right now', 'Best Value ranks every prop beating the no-vig fair price, across every major book.', home_url( '/best-value/' ), 'Open Best Value ›' ],
+        'market-analysis' => [ 'Compare sportsbook prices', 'See player props across major US sportsbooks, with odds history and line moves.', home_url( '/props/' ), 'Open Props ›' ],
+        'default'         => [ 'See +EV props right now', 'Best Value ranks the props beating the no-vig fair price, across the books we track.', home_url( '/best-value/' ), 'Open Best Value ›' ],
     ];
     [ $title, $sub, $url, $btn ] = $ctas[ $slug ] ?? $ctas['default'];
     return '<div class="xq-cta"><div><strong>' . esc_html( $title ) . '</strong><span>' . esc_html( $sub ) . '</span></div><a href="' . esc_url( $url ) . '">' . esc_html( $btn ) . '</a></div>';

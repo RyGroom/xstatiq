@@ -40,7 +40,7 @@ get_header();
                 <div class="lp-feature-card lp-animate-child">
                     <div class="lp-feature-card__icon">&#9889;</div>
                     <h3 class="lp-feature-card__title">Best Value Finder</h3>
-                    <p class="lp-feature-card__desc">We strip the vig from every book to find a fair price, then show where the best available odds beat it. Filter by sport, set your minimum edge, and instantly see where the market is mispriced.</p>
+                    <p class="lp-feature-card__desc">We strip the vig from each book’s price to find a fair one, then show where the best available odds beat it. Filter by sport, set your minimum edge, and instantly see where the market is mispriced.</p>
                 </div>
 
                 <div class="lp-feature-card lp-animate-child">
@@ -58,7 +58,7 @@ get_header();
                 <div class="lp-feature-card lp-animate-child">
                     <div class="lp-feature-card__icon">&#128155;</div>
                     <h3 class="lp-feature-card__title">Watchlist</h3>
-                    <p class="lp-feature-card__desc">Save props from any game with one click. Track your picks, results and closing line value across all sports, group them into collections, and share them with the community.</p>
+                    <p class="lp-feature-card__desc">Save props from any game with one click. Track your picks, results and closing line value across the sports we cover, group them into collections, and share them with the community.</p>
                 </div>
 
                 <div class="lp-feature-card lp-animate-child">
@@ -70,7 +70,7 @@ get_header();
                 <div class="lp-feature-card lp-animate-child">
                     <div class="lp-feature-card__icon">&#128277;</div>
                     <h3 class="lp-feature-card__title">Multi-Book Coverage</h3>
-                    <p class="lp-feature-card__desc">Side-by-side odds across all major US sportsbooks on a single screen. No more tab-switching — the best line is always visible at a glance.</p>
+                    <p class="lp-feature-card__desc">Side-by-side odds from major US sportsbooks on a single screen. No more tab-switching — the best line is always visible at a glance.</p>
                 </div>
 
             </div>

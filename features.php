@@ -45,8 +45,8 @@ get_header();
     <section class="xf-hero xf-hero--index">
         <div class="container">
             <span class="xf-eyebrow">Features</span>
-            <h1 class="xf-h1">Every tool for <span>betting player props.</span></h1>
-            <p class="xf-sub">Odds from every major US sportsbook on one screen, with player research, live tracking, value and arbitrage finders, and an AI that answers with the numbers. Here’s what each one does.</p>
+            <h1 class="xf-h1">Smarter tools for <span>betting player props.</span></h1>
+            <p class="xf-sub">Odds from major US sportsbooks on one screen, with player research, live tracking, value and arbitrage finders, and an AI that answers with the numbers. Here’s what each one does.</p>
             <div class="xf-ctas"><?php echo $xf_ctas( null, null ); ?></div>
         </div>
     </section>
@@ -108,7 +108,7 @@ get_header();
     <section class="xf-band">
         <div class="container">
             <div class="xf-band__in">
-                <div><h2>Bet with the full picture.</h2><p>Start free with odds from every major book. Upgrade when you want the rest.</p></div>
+                <div><h2>Bet with the full picture.</h2><p>Start free with odds from three sportsbooks. Upgrade for more books, player intel and the rest.</p></div>
                 <div class="xf-ctas"><?php echo $xf_ctas( null, null ); ?></div>
             </div>
             <p class="xf-legal">21+ only. xstatiq is for informational purposes and isn’t betting advice. Gambling problem? Call 1-800-GAMBLER.</p>

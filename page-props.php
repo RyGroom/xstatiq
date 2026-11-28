@@ -60,23 +60,23 @@ $first_key = ! empty( $sports ) ? $sports[0]['key'] : '';
         <!-- League Tab Panels -->
         <?php
         $sport_context = [
-            'basketball_nba'             => 'Points, rebounds, assists, 3-pointers & more — compare player prop odds across all books.',
+            'basketball_nba'             => 'Points, rebounds, assists, 3-pointers & more — compare player prop odds across the books we track.',
             'americanfootball_nfl'       => 'Passing yards, rushing yards, receiving yards, TDs & more — find the best line before kickoff.',
-            'americanfootball_ncaaf'     => 'College football player props — passing, rushing, and receiving markets across all major books.',
+            'americanfootball_ncaaf'     => 'College football player props — passing, rushing, and receiving markets across major sportsbooks.',
             'basketball_ncaab'           => 'College basketball player props — points, rebounds, assists & more.',
             'baseball_mlb'              => 'Strikeouts, hits, runs, home runs & more — shop the sharpest lines in baseball.',
             'icehockey_nhl'             => 'Goals, assists, shots on goal & more — find the best hockey prop odds.',
-            'basketball_wnba'           => 'Points, rebounds, assists, 3-pointers & more — compare WNBA player prop odds across all books.',
-            'mma_mixed_martial_arts'       => 'Moneyline and round total odds for upcoming UFC & MMA cards — compare lines across all major books.',
+            'basketball_wnba'           => 'Points, rebounds, assists, 3-pointers & more — compare WNBA player prop odds across the books we track.',
+            'mma_mixed_martial_arts'       => 'Moneyline and round total odds for upcoming UFC & MMA cards — compare lines across major sportsbooks.',
             'basketball_nba_summer_league' => 'NBA Summer League player props — early looks at emerging talent.',
             'soccer_epl'                   => 'Premier League anytime scorers, shots on target, assists & more — compare EPL prop odds across FanDuel, DraftKings & BetRivers.',
-            'soccer_usa_mls'               => 'MLS anytime scorers, shots on target, assists & more — find the best lines for every Major League Soccer match.',
+            'soccer_usa_mls'               => 'MLS anytime scorers, shots on target, assists & more — find the best lines for Major League Soccer matches.',
         ];
         foreach ( $sports as $sport ) :
             $key         = $sport['key'];
             $title       = $sport['title'];
             $context_line = $sport_context[ $key ]
-                ?? ( str_starts_with( $key, 'golf_' ) ? 'Outright winner odds, head-to-head matchups, 3-ball betting & make-cut props — compare PGA Tour lines across all major books.' : null )
+                ?? ( str_starts_with( $key, 'golf_' ) ? 'Outright winner odds, head-to-head matchups, 3-ball betting & make-cut props — compare PGA Tour lines across major sportsbooks.' : null )
                 ?? ( $sport['description'] ?? '' );
         ?>
         <div
