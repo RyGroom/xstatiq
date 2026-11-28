@@ -53,6 +53,7 @@ $data = [
         'pricing' => home_url( '/pricing/' ), 'profile' => home_url( '/community/user/' . $user->ID . '/' ), 'community' => home_url( '/community/' ),
         'watchlist' => home_url( '/watchlist/' ), 'logout' => wc_logout_url(), 'account' => wc_get_page_permalink( 'myaccount' ),
     ],
+    'community' => statsight_community_on(),
     'vapid'    => defined( 'STATSIGHT_VAPID_PUBLIC' ) ? STATSIGHT_VAPID_PUBLIC : '',
 ];
 ?>
@@ -84,7 +85,7 @@ $data = [
     const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const fmtO = o => o == null ? '—' : (o > 0 ? '+' + o : String(o));
     const PLAN = D.billing.plan, SHARP = PLAN === 'sharp';
-    const SECTIONS = [['billing', 'Plan & billing'], ['notifications', 'Notifications'], ['books', 'Sportsbooks'], ['privacy', 'Privacy & community'], ['profile', 'Profile & security']];
+    const SECTIONS = [['billing', 'Plan & billing'], ['notifications', 'Notifications'], ['books', 'Sportsbooks'], ['privacy', 'Privacy & community'], ['profile', 'Profile & security']].filter(s => s[0] !== 'privacy' || D.community);
 
     const RULE_TYPES = {
         arbitrage:        { label: 'Arbitrage', verb: 'is at least', unit: '%', min: 1, max: 100, step: 1, def: 3, sport: true },

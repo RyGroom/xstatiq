@@ -52,6 +52,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     'community'  => 'Community',
                     'blog'       => 'Blog',
                 ];
+                if ( ! statsight_community_on() ) {
+                    unset( $nav_links['community'] );
+                }
                 // Pages shown in a dropdown under a top-level link (desktop: on hover/focus; mobile: indented below it).
                 $nav_children = [ 'props' => [ 'live' => 'Live Tracker' ] ];
                 if ( $ai_picks_open ) {

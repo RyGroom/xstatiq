@@ -7,6 +7,14 @@
 
 defined( 'ABSPATH' ) || exit;
 
+/**
+ * Whether Community is open to users. Off until there are public bettors to show (wp option
+ * statsight_community_public = 1 turns it on); admins always see it so it can be tested.
+ */
+function statsight_community_on(): bool {
+    return (bool) get_option( 'statsight_community_public', false ) || current_user_can( 'manage_options' );
+}
+
 const STATSIGHT_CM_SPORTS = [
     'basketball_nba' => 'NBA', 'basketball_wnba' => 'WNBA', 'basketball_ncaab' => 'NCAAB', 'americanfootball_nfl' => 'NFL',
     'americanfootball_ncaaf' => 'NCAAF', 'baseball_mlb' => 'MLB', 'icehockey_nhl' => 'NHL', 'soccer_epl' => 'EPL', 'soccer_usa_mls' => 'MLS',

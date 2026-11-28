@@ -263,7 +263,7 @@ add_action( 'wp_ajax_statsight_acct_plan', 'statsight_ajax_acct_plan' );
 /** Six-line summary of what a plan includes. */
 function statsight_acct_plan_summary( string $plan ): array {
     return [
-        'sharp' => [ 'All props & sports we cover', 'EV, Best Value & arbitrage', 'Live Tracker', 'AI analysis & Ask AI', 'Target-odds & line-move alerts', 'Watchlist, CLV & community' ],
+        'sharp' => [ 'All props & sports we cover', 'EV, Best Value & arbitrage', 'Live Tracker', 'AI analysis & Ask AI', 'Target-odds & line-move alerts', statsight_community_on() ? 'Watchlist, CLV & community' : 'Watchlist & CLV' ],
         'pro'   => [ 'All tracked sportsbooks & alt lines', 'Player intel & hit rates', 'Odds history charts', 'Best Value & Market view', 'Live Tracker', 'AI analysis, Ask AI & target-odds alerts' ],
         'free'  => [ 'Props in every sport we cover', 'Odds from 3 sportsbooks', 'Main lines', 'EV% on each prop', 'Rosters & injury reports' ],
     ][ $plan ] ?? [];

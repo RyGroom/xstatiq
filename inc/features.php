@@ -14,7 +14,7 @@ const STATSIGHT_FEATURES_RW = '1';
  * Section images: `kind` desktop (browser frame), modal (floating card) or phone.
  */
 function statsight_features(): array {
-    return [
+    $all = [
         'props' => [
             'label' => 'Props', 'menu' => 'Sportsbook prices side by side', 'plan' => 'free', 'accent' => '#2e7cf6',
             'plan_note' => 'Free shows 3 sportsbooks · Pro adds the rest, plus player stats & price history',
@@ -104,7 +104,7 @@ function statsight_features(): array {
                   'points' => [ 'Odds refresh every 30 seconds', 'Price change since you saved it', 'Results and closing line value in History' ] ],
                 [ 'img' => 'm-watchlist', 'kind' => 'phone', 'h' => 'Alerts that matter',
                   'p' => 'Set a target price and get pinged when a book reaches it, or when the line moves.',
-                  'points' => [ 'Target-price and line-move alerts', 'Collections you can share', 'One tap to the book' ] ],
+                  'points' => [ 'Target-price and line-move alerts', 'Group props into collections', 'One tap to the book' ] ],
             ],
         ],
         'community' => [
@@ -148,6 +148,10 @@ function statsight_features(): array {
             ],
         ],
     ];
+    if ( ! statsight_community_on() ) {
+        unset( $all['community'] );
+    }
+    return $all;
 }
 
 /** Image URL for a feature screenshot. */

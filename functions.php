@@ -555,7 +555,7 @@ const STATSIGHT_PLAN_PAGES = [
  * @return array<string, array{included: string[], locked: string[]}>
  */
 function statsight_plan_features(): array {
-    return [
+    $plans = [
         'free'  => [
             'included' => [
                 'Props in every sport we cover',
@@ -606,6 +606,15 @@ function statsight_plan_features(): array {
             'locked'   => [],
         ],
     ];
+    if ( ! statsight_community_on() ) {                  // hidden until there are public bettors
+        foreach ( $plans as &$p ) {
+            foreach ( [ 'included', 'locked' ] as $k ) {
+                $p[ $k ] = array_values( array_filter( $p[ $k ], fn( $f ) => ! str_starts_with( $f, 'Community' ) ) );
+            }
+        }
+        unset( $p );
+    }
+    return $plans;
 }
 
 /**

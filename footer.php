@@ -33,7 +33,7 @@
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/best-value/' ) ); ?>">Best Value</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/ask/' ) ); ?>">Ask AI</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/watchlist/' ) ); ?>">Watchlist</a></li>
-                        <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/community/' ) ); ?>">Community</a></li>
+                        <?php if ( statsight_community_on() ) : ?><li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/community/' ) ); ?>">Community</a></li><?php endif; ?>
                         <?php endif; ?>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/features/' ) ); ?>">Features</a></li>
                         <li><a class="nav-footer-link" href="<?php echo esc_url( home_url( '/pricing/' ) ); ?>">Pricing</a></li>

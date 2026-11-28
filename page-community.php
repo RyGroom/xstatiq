@@ -6,6 +6,11 @@
  * your watchlist; leaderboard and bettor profiles (/community/user/{id}/). Data: inc/community.php.
  */
 
+// Hidden until there are public bettors (statsight_community_on()); admins can still open it.
+if ( ! statsight_community_on() ) {
+    wp_safe_redirect( home_url( '/props/' ) );
+    exit;
+}
 statsight_require_plan_redirect( 'sharp' );
 
 // Numbers use JetBrains Mono, as on the Props, Best Value, AI Picks and Watchlist pages.

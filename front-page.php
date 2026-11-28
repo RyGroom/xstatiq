@@ -58,7 +58,7 @@ get_header();
                 <div class="lp-feature-card lp-animate-child">
                     <div class="lp-feature-card__icon">&#128155;</div>
                     <h3 class="lp-feature-card__title">Watchlist</h3>
-                    <p class="lp-feature-card__desc">Save props from any game with one click. Track your picks, results and closing line value across the sports we cover, group them into collections, and share them with the community.</p>
+                    <p class="lp-feature-card__desc">Save props from any game with one click. Track your picks, results and closing line value across the sports we cover, group them into collections<?php echo statsight_community_on() ? ', and share them with the community' : ''; ?>.</p>
                 </div>
 
                 <div class="lp-feature-card lp-animate-child">
