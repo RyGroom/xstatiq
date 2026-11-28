@@ -1783,10 +1783,8 @@ add_action( 'wp_head', 'statsight_inline_globals' );
  * Meta description plus Open Graph / Twitter tags for link previews. Theme pages have their own descriptions;
  * blog posts use their excerpt. The image is the app icon until there's a dedicated 1200×630 share image.
  */
-function statsight_meta_tags(): void {
-    if ( is_404() ) return;
-    if ( function_exists( 'statsight_current_feature' ) && statsight_current_feature() ) return;   // inc/features.php has its own
-
+/** The theme's description and URL for the current page (front page, post, or a page in the list below). */
+function statsight_theme_meta(): array {
     $pages = [
         'props'          => 'Compare player prop odds across major US sportsbooks, with hit rates, player intel and live stats.',
         'best-value'     => 'Player props priced better than the no-vig market consensus, ranked by edge across the sportsbooks we track.',
@@ -1815,7 +1813,22 @@ function statsight_meta_tags(): void {
         $desc = $pages[ $slug ] ?? get_bloginfo( 'description' );
         if ( is_page() ) $url = get_permalink();
     }
-    $desc  = wp_trim_words( wp_strip_all_tags( (string) $desc ), 40, '…' );
+    return [ 'title' => $title, 'desc' => wp_trim_words( wp_strip_all_tags( (string) $desc ), 40, '…' ), 'url' => $url, 'type' => $type ];
+}
+
+// With Rank Math active it prints the description and social tags; the theme only fills in a description where
+// Rank Math has none, so nothing is printed twice. Feature pages set their own (inc/features.php).
+add_filter( 'rank_math/frontend/description', function ( $d ) {
+    if ( '' !== trim( (string) $d ) || is_404() ) return $d;
+    if ( function_exists( 'statsight_current_feature' ) && statsight_current_feature() ) return $d;
+    return statsight_theme_meta()['desc'];
+}, 20 );
+
+/** Description and social tags when no SEO plugin prints them (Rank Math does on the live site). */
+function statsight_meta_tags(): void {
+    if ( is_404() || defined( 'RANK_MATH_VERSION' ) ) return;
+    if ( function_exists( 'statsight_current_feature' ) && statsight_current_feature() ) return;   // inc/features.php has its own
+    [ 'title' => $title, 'desc' => $desc, 'url' => $url, 'type' => $type ] = statsight_theme_meta();
     $image = get_template_directory_uri() . '/assets/icons/icon-512.png';
 
     $tags = [
