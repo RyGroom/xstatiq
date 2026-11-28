@@ -202,6 +202,9 @@ var statsightAsk = {
     });
 
     renderChips();
+    // ?q=… (e.g. "Ask AI ›" on an AI pick) fills the question in; the user still sends it.
+    const preset = new URLSearchParams(location.search).get('q');
+    if (preset) { q.value = preset.slice(0, MAX); q.focus(); }
     setCount();
 }());
 </script>
