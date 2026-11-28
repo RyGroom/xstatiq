@@ -11327,3 +11327,4 @@ require_once __DIR__ . '/inc/ai-analysis.php';
 require_once __DIR__ . '/inc/arbitrage.php';
 require_once __DIR__ . '/inc/watchlist.php';
 require_once __DIR__ . '/inc/community.php';
+require_once __DIR__ . '/inc/account.php';

@@ -1,1451 +1,472 @@
 <?php
 /**
- * My Account page — xstatiq theme override
- * Based on WooCommerce myaccount/my-account.php v3.5.0
+ * My Account page — xstatiq theme override (WooCommerce myaccount/my-account.php v3.5.0).
  *
- * On the dashboard endpoint we render the full custom account UI.
- * On all other endpoints (orders, edit-account, etc.) we fall through
- * to WooCommerce's standard content so those features still work.
+ * The dashboard is one Account page with five sections: Plan & billing, Notifications, Sportsbooks, Privacy &
+ * community, Profile & security (data and endpoints: inc/account.php). Store pages it replaced redirect here;
+ * the rest (order and subscription detail, billing form, adding a payment method) render WooCommerce's own output.
  */
 
 defined( 'ABSPATH' ) || exit;
 
-// Detect whether we are on the dashboard (no sub-endpoint active).
-$current_endpoint = WC()->query->get_current_endpoint();
-$is_dashboard     = empty( $current_endpoint );
-
-if ( ! $is_dashboard ) {
-    // ── Non-dashboard endpoints: standard WooCommerce output ──────────────
-    do_action( 'woocommerce_account_navigation' );
+if ( WC()->query->get_current_endpoint() ) {
     ?>
-    <div class="woocommerce-MyAccount-content">
-        <?php do_action( 'woocommerce_account_content' ); ?>
+    <div class="acx acx--wc">
+        <a class="acx-back" href="<?php echo esc_url( add_query_arg( 'section', 'billing', wc_get_page_permalink( 'myaccount' ) ) ); ?>">&larr; Account</a>
+        <div class="woocommerce-MyAccount-content"><?php do_action( 'woocommerce_account_content' ); ?></div>
     </div>
     <?php
     return;
 }
 
-// ── Dashboard: custom account UI ──────────────────────────────────────────
+wp_enqueue_style( 'statsight-mono', 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap', [], null );
 
-$user        = wp_get_current_user();
-$plan        = statsight_get_user_plan();
-$plan_labels = [
-    'sharp' => 'Sharp',
-    'pro'   => 'Pro',
-    'free'  => 'Free',
+$user    = wp_get_current_user();
+$billing = statsight_acct_billing( $user->ID );
+$plan    = $billing['plan'];
+$record  = statsight_get_user_pick_record( $user->ID );
+$cm30    = function_exists( 'statsight_cm_stats' ) ? ( statsight_cm_stats( '30d' )[ $user->ID ]['n'] ?? 0 ) : 0;
+$pw_at   = (int) get_user_meta( $user->ID, 'statsight_password_changed', true );
+$pending = get_user_meta( $user->ID, 'statsight_pending_email', true );
+$rules   = json_decode( (string) get_user_meta( $user->ID, 'statsight_notif_rules', true ) ?: '[]', true ) ?: [];
+
+$data = [
+    'user' => [
+        'id' => $user->ID, 'name' => $user->display_name ?: $user->user_login, 'login' => $user->user_login, 'email' => $user->user_email,
+        'first' => $user->first_name, 'last' => $user->last_name,
+        'since' => wp_date( 'F Y', strtotime( $user->user_registered . ' UTC' ) ),
+        'pw' => $pw_at ? human_time_diff( $pw_at ) . ' ago' : '',
+        'pendingEmail' => is_array( $pending ) && time() - (int) $pending['time'] < DAY_IN_SECONDS ? $pending['email'] : '',
+    ],
+    'billing'  => $billing,
+    'summary'  => statsight_acct_plan_summary( $plan ),
+    'rules'    => array_values( $rules ),
+    'books'    => statsight_acct_books( $user->ID, (string) ( $billing['address']['state'] ?? '' ) ),
+    'privacy'  => [
+        'watch'  => (bool) get_user_meta( $user->ID, 'statsight_watchlist_public', true ),
+        'record' => (bool) get_user_meta( $user->ID, 'statsight_record_public', true ),
+        'colls'  => (bool) get_user_meta( $user->ID, 'statsight_collections_public', true ),
+    ],
+    'record'   => [ 'w' => (int) ( $record['wins'] ?? 0 ), 'l' => (int) ( $record['losses'] ?? 0 ), 'p' => (int) ( $record['pushes'] ?? 0 ), 'n30' => (int) $cm30, 'min' => 25 ],
+    'states'   => WC()->countries->get_states( 'US' ) ?: [],
+    'urls'     => [
+        'pricing' => home_url( '/pricing/' ), 'profile' => home_url( '/community/user/' . $user->ID . '/' ), 'community' => home_url( '/community/' ),
+        'watchlist' => home_url( '/watchlist/' ), 'logout' => wc_logout_url(), 'account' => wc_get_page_permalink( 'myaccount' ),
+    ],
+    'vapid'    => defined( 'STATSIGHT_VAPID_PUBLIC' ) ? STATSIGHT_VAPID_PUBLIC : '',
 ];
-$plan_label = $plan_labels[ $plan ] ?? 'Free';
-
-// Pick record.
-$pick_record = statsight_get_user_pick_record( $user->ID );
-
-// Public watchlist opt-in.
-$watchlist_public = (bool) get_user_meta( $user->ID, 'statsight_watchlist_public', true );
-
-// Public pick record opt-in.
-$record_public = (bool) get_user_meta( $user->ID, 'statsight_record_public', true );
-
-// Public collections opt-in.
-$collections_public = (bool) get_user_meta( $user->ID, 'statsight_collections_public', true );
-
-// Notification rules — stored as JSON array in user meta.
-$notif_rules_raw = get_user_meta( $user->ID, 'statsight_notif_rules', true );
-$notif_rules     = ( $notif_rules_raw && is_string( $notif_rules_raw ) ) ? $notif_rules_raw : '[]';
-
-// Sportsbook preferences — null means all books.
-$active_books = statsight_get_active_books( $user->ID );
-
-// Deduplicate by label so aliases (e.g. williamhill_us → Caesars) don't show twice, then sort A–Z.
-$all_books = [];
-foreach ( statsight_get_book_labels() as $key => $label ) {
-    if ( ! in_array( $label, $all_books, true ) ) {
-        $all_books[ $key ] = $label;
-    }
-}
-asort( $all_books );
 ?>
 
-<div class="acct-page">
-
-    <!-- ── Page header ──────────────────────────────────────────────────────── -->
-    <div class="acct-hero container">
-        <div class="acct-hero__inner">
-            <div class="acct-avatar" aria-hidden="true">
-                <?php echo esc_html( strtoupper( substr( $user->display_name ?: $user->user_login, 0, 1 ) ) ); ?>
-            </div>
-            <div class="acct-hero__meta">
-                <div class="acct-hero__name-row">
-                    <h1 class="acct-hero__name"><?php echo esc_html( $user->display_name ?: $user->user_login ); ?></h1>
-                </div>
-                <p class="acct-hero__email"><?php echo esc_html( $user->user_email ); ?></p>
-            </div>
-            <a href="<?php echo esc_url( wc_logout_url() ); ?>" class="acct-signout-btn">
-                Sign Out
-            </a>
+<div class="acx" id="acx">
+    <div class="acx-head">
+        <span class="acx-av" aria-hidden="true"><?php echo esc_html( strtoupper( mb_substr( $data['user']['name'], 0, 1 ) ) ); ?></span>
+        <div class="acx-head__text">
+            <h1><?php echo esc_html( $data['user']['name'] ); ?> <span class="acx-badge acx-badge--<?php echo esc_attr( $plan ); ?>"><?php echo esc_html( strtoupper( $plan ) ); ?></span></h1>
+            <span><?php echo esc_html( $user->user_email ); ?> · member since <?php echo esc_html( $data['user']['since'] ); ?></span>
         </div>
+        <a class="acx-btn" href="<?php echo esc_url( wc_logout_url() ); ?>">Sign out</a>
     </div>
-
-    <!-- ── Main content ─────────────────────────────────────────────────────── -->
-    <div class="acct-body container">
-
-        <!-- Mobile tabs — hidden on desktop via CSS -->
-        <div class="acct-tabs" id="acct-tabs" role="tablist">
-            <button class="acct-tab acct-tab--active" data-tab="account" role="tab" aria-selected="true">Account</button>
-            <button class="acct-tab" data-tab="alerts" role="tab" aria-selected="false">Alerts</button>
-            <button class="acct-tab" data-tab="stats" role="tab" aria-selected="false">Stats</button>
-        </div>
-
-        <div class="acct-grid">
-
-            <!-- ── Left column ────────────────────────────────────────────── -->
-            <div class="acct-col acct-col--left">
-
-                <!-- Plan card -->
-                <section class="acct-card" id="acct-plan" data-acct-tab="account">
-                    <h2 class="acct-card__title">Your Plan</h2>
-
-                    <div class="acct-plan-info">
-                        <div class="acct-info-item">
-                            <span class="acct-label">Current Plan</span>
-                            <span class="acct-value"><?php echo esc_html( $plan_label ); ?></span>
-                        </div>
-                        <p class="acct-plan-desc">
-                            <?php if ( $plan === 'sharp' ) : ?>
-                                You have every xstatiq feature, including arbitrage, the watchlist and bet tracker, community and notifications.
-                            <?php elseif ( $plan === 'pro' ) : ?>
-                                You have every sportsbook, alternate lines, player intel, odds history, Best Value and AI analysis.
-                            <?php else : ?>
-                                You&rsquo;re on the free plan. Upgrade to unlock Pro and Sharp features.
-                            <?php endif; ?>
-                        </p>
-                        <div class="acct-plan-actions">
-                            <?php if ( $plan === 'free' ) : ?>
-                                <a href="<?php echo esc_url( home_url( '/pricing/' ) ); ?>" class="acct-btn acct-btn--primary">See Plans</a>
-                            <?php else : ?>
-                                <?php // Subscriptions is where a plan is changed or cancelled; Orders only lists payments. ?>
-                                <a href="<?php echo esc_url( wc_get_endpoint_url( function_exists( 'wcs_get_users_subscriptions' ) ? 'subscriptions' : 'orders', '', wc_get_page_permalink( 'myaccount' ) ) ); ?>" class="acct-btn acct-btn--primary">Manage Plan</a>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-
-                    <?php if ( $plan !== 'free' ) : ?>
-                        <?php
-                        // Everything the plan includes, lower tiers folded in — minus the "Everything in …" lines and
-                        // the free plan's limits, which paid plans lift.
-                        $plan_features = [];
-                        $free_limits   = [ 'Odds from 3 sportsbooks', 'Main lines' ];
-                        foreach ( statsight_plan_features() as $tier => $tier_features ) {
-                            foreach ( $tier_features['included'] as $item ) {
-                                if ( str_starts_with( $item, 'Everything in' ) || in_array( $item, $free_limits, true ) ) continue;
-                                $plan_features[] = $item;
-                            }
-                            if ( $tier === $plan ) break;
-                        }
-                        ?>
-                        <div class="acct-plan-features">
-                            <p class="acct-label">Included features</p>
-                            <ul class="acct-feature-list">
-                                <?php foreach ( $plan_features as $item ) : ?>
-                                    <li>&#x2713; <?php echo wp_kses( $item, [] ); ?></li>
-                                <?php endforeach; ?>
-                            </ul>
-                        </div>
-                    <?php endif; ?>
-                </section>
-
-                <!-- Account info card -->
-                <section class="acct-card" id="acct-info" data-acct-tab="account">
-                    <h2 class="acct-card__title">Account Info</h2>
-                    <p class="acct-card__sub">To update your name, email, or password, visit your account settings.</p>
-
-                    <div class="acct-info-grid">
-                        <div class="acct-info-item">
-                            <span class="acct-label">Display Name</span>
-                            <span class="acct-value"><?php echo esc_html( $user->display_name ?: '—' ); ?></span>
-                        </div>
-                        <div class="acct-info-item">
-                            <span class="acct-label">Email</span>
-                            <span class="acct-value"><?php echo esc_html( $user->user_email ); ?></span>
-                        </div>
-                        <div class="acct-info-item">
-                            <span class="acct-label">Username</span>
-                            <span class="acct-value"><?php echo esc_html( $user->user_login ); ?></span>
-                        </div>
-                        <div class="acct-info-item">
-                            <span class="acct-label">Member Since</span>
-                            <span class="acct-value"><?php echo esc_html( gmdate( 'F j, Y', strtotime( $user->user_registered ) ) ); ?></span>
-                        </div>
-                    </div>
-
-                    <a href="<?php echo esc_url( wc_get_endpoint_url( 'edit-account', '', wc_get_page_permalink( 'myaccount' ) ) ); ?>" class="acct-btn acct-btn--ghost">
-                        Edit Account
-                    </a>
-                </section>
-
-                <!-- Privacy settings card -->
-                <section class="acct-card" id="acct-privacy" data-acct-tab="account">
-                    <h2 class="acct-card__title">Privacy</h2>
-                    <p class="acct-card__sub">Control what others can see on your public profile.</p>
-
-                    <div class="acct-privacy-rows">
-
-                        <div class="acct-privacy-row">
-                            <div class="acct-privacy-row__info">
-                                <span class="acct-privacy-row__label">Public Watchlist</span>
-                                <span class="acct-privacy-row__desc">Let others follow you and see the props you're tracking.</span>
-                            </div>
-                            <div class="acct-privacy-row__control">
-                                <label class="acct-toggle" for="watchlist-public-toggle">
-                                    <input type="checkbox" id="watchlist-public-toggle" <?php echo $watchlist_public ? 'checked' : ''; ?>>
-                                    <span class="acct-toggle__track"><span class="acct-toggle__thumb"></span></span>
-                                </label>
-                                <span class="acct-save-status" id="public-watchlist-status" aria-live="polite"></span>
-                            </div>
-                        </div>
-
-                        <div class="acct-privacy-row">
-                            <div class="acct-privacy-row__info">
-                                <span class="acct-privacy-row__label">Pick Record</span>
-                                <span class="acct-privacy-row__desc">Show your W/L record, tier badge, and appear on the leaderboard.</span>
-                            </div>
-                            <div class="acct-privacy-row__control">
-                                <label class="acct-toggle" for="record-public-toggle">
-                                    <input type="checkbox" id="record-public-toggle" <?php echo $record_public ? 'checked' : ''; ?>>
-                                    <span class="acct-toggle__track"><span class="acct-toggle__thumb"></span></span>
-                                </label>
-                                <span class="acct-save-status" id="record-public-status" aria-live="polite"></span>
-                            </div>
-                        </div>
-
-                        <div class="acct-privacy-row">
-                            <div class="acct-privacy-row__info">
-                                <span class="acct-privacy-row__label">Collections</span>
-                                <span class="acct-privacy-row__desc">Show your saved parlay groups on your public profile.</span>
-                            </div>
-                            <div class="acct-privacy-row__control">
-                                <label class="acct-toggle" for="collections-public-toggle">
-                                    <input type="checkbox" id="collections-public-toggle" <?php echo $collections_public ? 'checked' : ''; ?>>
-                                    <span class="acct-toggle__track"><span class="acct-toggle__thumb"></span></span>
-                                </label>
-                                <span class="acct-save-status" id="collections-public-status" aria-live="polite"></span>
-                            </div>
-                        </div>
-
-                    </div>
-
-                    <?php if ( $watchlist_public ) : ?>
-                    <p class="acct-card__sub" style="margin-top:1rem;">
-                        <a href="<?php echo esc_url( home_url( '/community' ) ); ?>">View Community &rarr;</a>
-                    </p>
-                    <?php endif; ?>
-                </section>
-
-                <!-- Sportsbook preferences card -->
-                <section class="acct-card" id="acct-books" data-acct-tab="account">
-                    <h2 class="acct-card__title">Sportsbooks</h2>
-                    <p class="acct-card__sub">Choose which books to display odds columns for. Edge and EV calculations always use all books.</p>
-
-                    <div class="book-prefs">
-                        <label class="book-prefs__all">
-                            <input type="checkbox" id="book-select-all" <?php echo $active_books === null ? 'checked' : ''; ?>>
-                            <span>All books</span>
-                        </label>
-                        <div class="book-prefs__list" id="book-prefs-list">
-                            <?php foreach ( $all_books as $key => $label ) :
-                                $checked = $active_books === null || in_array( $key, $active_books, true );
-                            ?>
-                            <label class="book-prefs__item">
-                                <input type="checkbox" class="book-pref-check" value="<?php echo esc_attr( $key ); ?>" <?php echo $checked ? 'checked' : ''; ?>>
-                                <span><?php echo esc_html( $label ); ?></span>
-                            </label>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
-
-                    <div class="acct-form-footer">
-                        <button class="acct-btn acct-btn--primary" id="acct-books-save" type="button">Save</button>
-                        <span class="acct-save-status" id="acct-books-status" aria-live="polite"></span>
-                    </div>
-                </section>
-
-            </div><!-- .acct-col--left -->
-
-            <!-- ── Right column ───────────────────────────────────────────── -->
-            <?php
-            // Pick record variables.
-            $pr_wins      = (int) $pick_record['wins'];
-            $pr_losses    = (int) $pick_record['losses'];
-            $pr_pushes    = (int) $pick_record['pushes'];
-            $pr_total     = (int) $pick_record['total'];
-            $pr_rate      = $pick_record['hit_rate'];
-            $pr_roi       = $pick_record['roi'];
-            $pr_decidable = $pr_wins + $pr_losses;
-            $pr_profitable = $pr_roi !== null && $pr_roi > 0;
-            if ( $pr_rate !== null ) {
-                if ( $pr_rate >= 0.60 && $pr_decidable >= 20 && $pr_profitable ) {
-                    $pr_tier = [ 'label' => 'Sharp',    'mod' => 'sharp' ];
-                } elseif ( $pr_rate >= 0.55 && $pr_decidable >= 10 && $pr_profitable ) {
-                    $pr_tier = [ 'label' => 'Solid',    'mod' => 'solid' ];
-                } elseif ( $pr_rate >= 0.50 && $pr_decidable >= 10 ) {
-                    $pr_tier = [ 'label' => 'Trending', 'mod' => 'trending' ];
-                } else {
-                    $pr_tier = [ 'label' => 'Rookie', 'mod' => 'rookie' ];
-                }
-            } else {
-                $pr_tier = [ 'label' => 'Rookie', 'mod' => 'rookie' ];
-            }
-            $pr_profile_url = home_url( '/community/user/' . $user->ID . '/' );
-            ?>
-            <div class="acct-col acct-col--right">
-
-                <!-- Push notification toggle card -->
-                <section class="acct-card" id="acct-push" data-acct-tab="alerts">
-                    <h2 class="acct-card__title">Push Notifications</h2>
-                    <p class="acct-card__sub">Get instant alerts on your device — even when the app is closed.</p>
-                    <div class="push-toggle-wrap">
-                        <button class="push-toggle-btn" id="push-toggle-btn" type="button">
-                            <span id="push-toggle-label">Enable Push Notifications</span>
-                        </button>
-                        <p class="push-toggle-status" id="push-toggle-status"></p>
-                    </div>
-                </section>
-
-                <!-- Notification settings card -->
-                <section class="acct-card" id="acct-notifications" data-acct-tab="alerts">
-                    <h2 class="acct-card__title">Notification Rules</h2>
-                    <p class="acct-card__sub">Get emailed when a prop hits your threshold. Each rule fires at most once per prop per day.</p>
-                    <?php if ( $plan !== 'sharp' ) : ?>
-                        <p class="acct-card__sub">Notification rules are part of the Sharp plan. <a href="<?php echo esc_url( home_url( '/pricing/' ) ); ?>">Upgrade to Sharp</a> to turn them on.</p>
-                    <?php endif; ?>
-
-                    <div class="notif-rules" id="notif-rules-list">
-                        <!-- Rules injected by JS -->
-                    </div>
-
-                    <div class="notif-empty" id="notif-empty">
-                        <p>No rules yet. Add one below to get started.</p>
-                    </div>
-
-                    <button class="notif-add-btn" id="notif-add-btn" type="button"<?php disabled( $plan !== 'sharp' ); ?>>
-                        + Add Rule
-                    </button>
-
-                    <div class="acct-form-footer">
-                        <button class="acct-btn acct-btn--primary" id="acct-notif-save" type="button"<?php disabled( $plan !== 'sharp' ); ?>>
-                            Save Rules
-                        </button>
-                        <span class="acct-save-status" id="acct-notif-status" aria-live="polite"></span>
-                    </div>
-                </section>
-
-                <!-- Prop Alerts card -->
-                <?php if ( $plan !== 'free' ) : ?>
-                <section class="acct-card" id="acct-prop-alerts" data-acct-tab="alerts">
-                    <h2 class="acct-card__title">Prop Alerts</h2>
-                    <p class="acct-card__sub">Alerts you&rsquo;ve set on individual props. Each fires once when the target odds are met.</p>
-                    <div id="prop-alerts-list">
-                        <p class="acct-loading">Loading&hellip;</p>
-                    </div>
-                </section>
-                <?php endif; ?>
-
-                <!-- Pick record card -->
-                <section class="acct-card" id="acct-record" data-acct-tab="stats">
-                    <h2 class="acct-card__title">Pick Record</h2>
-                    <p class="acct-card__sub">Your settled prop results across all sports.</p>
-
-                    <div class="acct-record">
-                        <div class="acct-record__stats">
-                            <div class="acct-record__stat">
-                                <span class="acct-record__num acct-record__num--win"><?php echo esc_html( $pr_wins ); ?></span>
-                                <span class="acct-record__label">Wins</span>
-                            </div>
-                            <div class="acct-record__stat">
-                                <span class="acct-record__num acct-record__num--loss"><?php echo esc_html( $pr_losses ); ?></span>
-                                <span class="acct-record__label">Losses</span>
-                            </div>
-                            <?php if ( $pr_pushes > 0 ) : ?>
-                            <div class="acct-record__stat">
-                                <span class="acct-record__num"><?php echo esc_html( $pr_pushes ); ?></span>
-                                <span class="acct-record__label">Pushes</span>
-                            </div>
-                            <?php endif; ?>
-                            <?php if ( $pr_rate !== null ) : ?>
-                            <div class="acct-record__stat">
-                                <span class="acct-record__num"><?php echo esc_html( round( $pr_rate * 100, 1 ) . '%' ); ?></span>
-                                <span class="acct-record__label">Hit Rate</span>
-                            </div>
-                            <?php endif; ?>
-                            <?php if ( $pr_roi !== null ) : ?>
-                            <div class="acct-record__stat">
-                                <span class="acct-record__num <?php echo $pr_roi >= 0 ? 'acct-record__num--win' : 'acct-record__num--loss'; ?>">
-                                    <?php echo esc_html( ( $pr_roi >= 0 ? '+' : '' ) . $pr_roi . '%' ); ?>
-                                </span>
-                                <span class="acct-record__label">ROI</span>
-                            </div>
-                            <?php endif; ?>
-                        </div>
-
-                        <div class="acct-record__tier">
-                            <span class="pick-record__tier pick-record__tier--<?php echo esc_attr( $pr_tier['mod'] ); ?>">
-                                <?php echo esc_html( $pr_tier['label'] ); ?>
-                            </span>
-                        </div>
-
-                        <?php if ( $pr_decidable < 10 ) : ?>
-                        <p class="acct-record__hint">
-                            <?php
-                            $needed = 10 - $pr_decidable;
-                            echo esc_html( "Settle {$needed} more pick" . ( $needed !== 1 ? 's' : '' ) . ' to unlock your hit rate and tier.' );
-                            ?>
-                        </p>
-                        <?php endif; ?>
-
-                        <p class="acct-record__hint">
-                            Only props saved <strong>before game start</strong> count toward your record.
-                        </p>
-
-                        <?php
-                        if ( $pr_tier['mod'] !== 'sharp' ) :
-                            if ( $pr_tier['mod'] === 'rookie' ) {
-                                $target_label     = 'Trending';
-                                $target_decidable = 10;
-                                $target_rate      = 0.50;
-                                $rate_pct         = $pr_rate !== null ? round( $pr_rate * 100, 1 ) : null;
-                                $progress_pct     = min( 100, (int) round( ( $pr_decidable / $target_decidable ) * 100 ) );
-                            } elseif ( $pr_tier['mod'] === 'trending' ) {
-                                $target_label     = 'Solid';
-                                $target_decidable = 10;
-                                $target_rate      = 0.55;
-                                $rate_pct         = $pr_rate !== null ? round( $pr_rate * 100, 1 ) : null;
-                                $progress_pct     = $pr_rate !== null ? min( 100, (int) round( ( $pr_rate / $target_rate ) * 100 ) ) : 0;
-                            } else {
-                                $target_label     = 'Sharp';
-                                $target_decidable = 20;
-                                $target_rate      = 0.60;
-                                $rate_pct         = $pr_rate !== null ? round( $pr_rate * 100, 1 ) : null;
-                                $progress_pct     = $pr_rate !== null
-                                    ? min( 100, (int) round( ( $pr_rate / $target_rate ) * 100 ) )
-                                    : min( 100, (int) round( ( $pr_decidable / $target_decidable ) * 100 ) );
-                            }
-                        ?>
-                        <div class="acct-tier-progress">
-                            <div class="acct-tier-progress__header">
-                                <span class="acct-tier-progress__label">Progress to <strong><?php echo esc_html( $target_label ); ?></strong></span>
-                                <span class="acct-tier-progress__pct"><?php echo esc_html( $progress_pct . '%' ); ?></span>
-                            </div>
-                            <div class="acct-tier-progress__bar">
-                                <div class="acct-tier-progress__fill" style="width:<?php echo esc_attr( $progress_pct ); ?>%"></div>
-                            </div>
-                            <ul class="acct-tier-progress__reqs">
-                                <?php if ( $pr_tier['mod'] === 'rookie' ) : ?>
-                                    <li class="<?php echo $pr_decidable >= 10 ? 'req--met' : ''; ?>">
-                                        <?php echo $pr_decidable >= 10 ? '✓' : '○'; ?> <?php echo esc_html( $pr_decidable ); ?>/10 settled picks
-                                    </li>
-                                    <li class="<?php echo ( $pr_rate !== null && $pr_rate >= 0.50 ) ? 'req--met' : ''; ?>">
-                                        <?php echo ( $pr_rate !== null && $pr_rate >= 0.50 ) ? '✓' : '○'; ?> ≥50% hit rate<?php echo $rate_pct !== null ? ' (' . esc_html( $rate_pct ) . '%)' : ''; ?>
-                                    </li>
-                                <?php elseif ( $pr_tier['mod'] === 'trending' ) : ?>
-                                    <li class="req--met">✓ ≥10 settled picks (<?php echo esc_html( $pr_decidable ); ?>)</li>
-                                    <li class="<?php echo ( $pr_rate !== null && $pr_rate >= 0.55 ) ? 'req--met' : ''; ?>">
-                                        <?php echo ( $pr_rate !== null && $pr_rate >= 0.55 ) ? '✓' : '○'; ?> ≥55% hit rate<?php echo $rate_pct !== null ? ' (' . esc_html( $rate_pct ) . '%)' : ''; ?>
-                                    </li>
-                                    <li class="<?php echo $pr_profitable ? 'req--met' : ''; ?>">
-                                        <?php echo $pr_profitable ? '✓' : '○'; ?> Positive ROI<?php echo $pr_roi !== null ? ' (' . esc_html( ( $pr_roi >= 0 ? '+' : '' ) . $pr_roi . '%' ) . ')' : ''; ?>
-                                    </li>
-                                <?php else : ?>
-                                    <li class="<?php echo $pr_decidable >= 20 ? 'req--met' : ''; ?>">
-                                        <?php echo $pr_decidable >= 20 ? '✓' : '○'; ?> <?php echo esc_html( $pr_decidable ); ?>/20 settled picks
-                                    </li>
-                                    <li class="<?php echo ( $pr_rate !== null && $pr_rate >= 0.60 ) ? 'req--met' : ''; ?>">
-                                        <?php echo ( $pr_rate !== null && $pr_rate >= 0.60 ) ? '✓' : '○'; ?> ≥60% hit rate<?php echo $rate_pct !== null ? ' (' . esc_html( $rate_pct ) . '%)' : ''; ?>
-                                    </li>
-                                    <li class="<?php echo $pr_profitable ? 'req--met' : ''; ?>">
-                                        <?php echo $pr_profitable ? '✓' : '○'; ?> Positive ROI<?php echo $pr_roi !== null ? ' (' . esc_html( ( $pr_roi >= 0 ? '+' : '' ) . $pr_roi . '%' ) . ')' : ''; ?>
-                                    </li>
-                                <?php endif; ?>
-                            </ul>
-                        </div>
-                        <?php endif; ?>
-
-                        <?php
-                        $sport_breakdown = statsight_get_user_pick_record_by_sport( $user->ID );
-                        $sport_labels    = [
-                            'basketball_nba'         => 'NBA',
-                            'americanfootball_nfl'   => 'NFL',
-                            'baseball_mlb'           => 'MLB',
-                            'icehockey_nhl'          => 'NHL',
-                            'basketball_ncaab'       => 'NCAAB',
-                            'americanfootball_ncaaf' => 'NCAAF',
-                            'mma_mixed_martial_arts' => 'MMA',
-                            'soccer_epl'             => 'EPL',
-                            'soccer_usa_mls'         => 'MLS',
-                        ];
-                        if ( count( $sport_breakdown ) > 0 ) :
-                        ?>
-                        <details class="acct-sport-breakdown">
-                            <summary class="acct-sport-breakdown__toggle">By Sport</summary>
-                            <table class="acct-sport-breakdown__table">
-                                <thead>
-                                    <tr>
-                                        <th>Sport</th><th>W</th><th>L</th><th>Push</th><th>Hit%</th><th>ROI</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php foreach ( $sport_breakdown as $row ) :
-                                        $s_label   = $sport_labels[ $row['sport'] ] ?? ucwords( str_replace( '_', ' ', $row['sport'] ) );
-                                        $s_rate    = $row['hit_rate'] !== null ? round( $row['hit_rate'] * 100, 1 ) . '%' : '—';
-                                        $s_roi     = $row['roi'] !== null ? ( $row['roi'] >= 0 ? '+' : '' ) . $row['roi'] . '%' : '—';
-                                        $s_roi_cls = $row['roi'] !== null ? ( $row['roi'] > 0 ? 'sport-roi--pos' : ( $row['roi'] < 0 ? 'sport-roi--neg' : '' ) ) : '';
-                                    ?>
-                                    <tr>
-                                        <td><?php echo esc_html( $s_label ); ?></td>
-                                        <td class="sport-w"><?php echo esc_html( $row['wins'] ); ?></td>
-                                        <td class="sport-l"><?php echo esc_html( $row['losses'] ); ?></td>
-                                        <td><?php echo esc_html( $row['pushes'] ); ?></td>
-                                        <td><?php echo esc_html( $s_rate ); ?></td>
-                                        <td class="<?php echo esc_attr( $s_roi_cls ); ?>"><?php echo esc_html( $s_roi ); ?></td>
-                                    </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                        </details>
-                        <?php endif; ?>
-                    </div>
-
-                    <a href="<?php echo esc_url( $pr_profile_url ); ?>" class="acct-btn acct-btn--ghost">
-                        View My Profile &rarr;
-                    </a>
-                </section>
-
-                <!-- Following card -->
-                <section class="acct-card" id="acct-following" data-acct-tab="stats">
-                    <h2 class="acct-card__title">Following</h2>
-                    <p class="acct-card__sub">Users whose public watchlists you&rsquo;re following.</p>
-                    <div id="acct-following-list">
-                        <p class="acct-loading">Loading&hellip;</p>
-                    </div>
-                    <div id="acct-following-footer" hidden></div>
-                </section>
-
-                <!-- Delete account card -->
-                <section class="acct-card acct-card--danger" id="acct-danger" data-acct-tab="account">
-                    <p class="acct-danger-label">Delete Account</p>
-                    <p class="acct-danger-desc">
-                        Schedules your account for deletion in 30 days. You can reactivate within that window via the link in your confirmation email.
-                        <?php if ( $plan !== 'free' ) : ?>
-                            Your <?php echo esc_html( $plan_label ); ?> plan stops renewing right away.
-                        <?php endif; ?>
-                    </p>
-                    <div class="acct-form-footer">
-                        <button class="acct-btn acct-btn--danger" id="acct-delete-btn">
-                            Delete My Account
-                        </button>
-                    </div>
-                </section>
-
-            </div><!-- .acct-col--right -->
-
-        </div><!-- .acct-grid -->
-
-    </div><!-- .acct-body -->
-</div><!-- .acct-page -->
-
-<!-- ── Delete account confirmation modal ──────────────────────────────────── -->
-<div class="acct-modal-overlay" id="acct-delete-modal" hidden aria-modal="true" role="dialog" aria-labelledby="acct-delete-modal-title">
-    <div class="acct-modal">
-        <h3 class="acct-modal__title" id="acct-delete-modal-title">Delete your account?</h3>
-        <p class="acct-modal__body">
-            Your account will be <strong>scheduled for deletion in 30 days</strong>. During that time your data is preserved and you can reactivate via the link in your confirmation email.
-            <?php if ( $plan !== 'free' ) : ?>
-                Your <?php echo esc_html( $plan_label ); ?> plan stops renewing right away.
-            <?php endif; ?>
-        </p>
-        <p class="acct-modal__confirm-label">Type <strong>DELETE</strong> to confirm:</p>
-        <input
-            type="text"
-            class="acct-modal__input"
-            id="acct-delete-confirm"
-            placeholder="DELETE"
-            autocomplete="off"
-            spellcheck="false"
-        >
-        <div class="acct-modal__actions">
-            <button class="acct-btn acct-btn--ghost" id="acct-delete-cancel">Cancel</button>
-            <button class="acct-btn acct-btn--danger" id="acct-delete-confirm-btn" disabled>Delete Account</button>
-        </div>
-        <p class="acct-modal__error" id="acct-delete-error" hidden></p>
+    <div class="acx-layout">
+        <nav class="acx-nav" id="acx-nav" aria-label="Account sections"></nav>
+        <div class="acx-main" id="acx-main"></div>
     </div>
+    <div class="acx-modal" id="acx-modal" hidden></div>
+    <div class="acx-toast" id="acx-toast" role="status" hidden></div>
 </div>
 
 <script>
 (function () {
-    'use strict';
+    const D       = <?php echo wp_json_encode( $data ); ?>;
+    const AJAX    = <?php echo wp_json_encode( admin_url( 'admin-ajax.php' ) ); ?>;
+    const NONCE   = <?php echo wp_json_encode( wp_create_nonce( 'statsight_account' ) ); ?>;
+    const EV_NONCE = <?php echo wp_json_encode( wp_create_nonce( 'statsight_events' ) ); ?>;
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const fmtO = o => o == null ? '—' : (o > 0 ? '+' + o : String(o));
+    const PLAN = D.billing.plan, SHARP = PLAN === 'sharp';
+    const SECTIONS = [['billing', 'Plan & billing'], ['notifications', 'Notifications'], ['books', 'Sportsbooks'], ['privacy', 'Privacy & community'], ['profile', 'Profile & security']];
 
-    // ── Mobile account tabs ───────────────────────────────────────────────────
-    const tabs     = document.querySelectorAll('.acct-tab');
-    const cards    = document.querySelectorAll('[data-acct-tab]');
-    const MOBILE   = () => window.innerWidth < 900;
-    let activeTab  = 'account';
+    const RULE_TYPES = {
+        arbitrage:        { label: 'Arbitrage', verb: 'is at least', unit: '%', min: 1, max: 100, step: 1, def: 3, sport: true },
+        best_value:       { label: 'Best Value edge', verb: 'is at least', unit: '%', min: 0.5, max: 20, step: 0.5, def: 3, sport: true },
+        ev_threshold:     { label: 'EV', verb: 'is at least', unit: '%', min: 1, max: 50, step: 1, def: 5, sport: true },
+        line_move:        { label: 'A watchlist line', verb: 'moves by at least', unit: ' pts', min: 0.5, max: 10, step: 0.5, def: 1, sport: false },
+        watchlist_result: { label: 'A watchlist prop settles', verb: null, sport: false, outcome: true },
+        daily_digest:     { label: 'The daily Best Value digest', verb: null, sport: true },
+    };
+    const SPORTS = [['all', 'All sports'], ['basketball_nba', 'NBA'], ['americanfootball_nfl', 'NFL'], ['icehockey_nhl', 'NHL'], ['baseball_mlb', 'MLB'],
+        ['basketball_wnba', 'WNBA'], ['basketball_ncaab', 'NCAAB'], ['americanfootball_ncaaf', 'NCAAF'], ['mma_mixed_martial_arts', 'MMA'], ['soccer_epl', 'EPL'], ['soccer_usa_mls', 'MLS']];
+    const CHANNELS = [['push', 'Push'], ['email', 'Email'], ['both', 'Push + email']];
 
-    function applyTabs() {
-        if (!MOBILE()) {
-            cards.forEach(c => c.style.display = '');
-            return;
-        }
-        cards.forEach(c => {
-            c.style.display = c.dataset.acctTab === activeTab ? '' : 'none';
+    const qs = new URLSearchParams(location.search);
+    const S = {
+        sec: SECTIONS.some(s => s[0] === qs.get('section')) ? qs.get('section') : 'billing',
+        rules: D.rules.map((r, i) => ({ id: r.id || String(i + 1), type: r.type, threshold: r.threshold, sport: r.sport || 'all', outcome: r.outcome || 'any', channel: r.channel || 'both' })),
+        alerts: null, following: null, push: null, saved: '', editAddr: false, profileMsg: qs.get('email') === 'confirmed' ? 'Email updated.' : qs.get('email') === 'invalid' ? 'That confirmation link is invalid or expired.' : '',
+    };
+
+    function post(action, data, nonce) {
+        return fetch(AJAX, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ action, nonce: nonce || NONCE, ...data }).toString() }).then(r => r.json());
+    }
+    let toastT = null;
+    function toast(t) { const el = $('acx-toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 3000); }
+    let savedT = null;
+    function flashSaved(ok) { S.saved = ok ? 'saved' : 'error'; renderSavedNote(); clearTimeout(savedT); savedT = setTimeout(() => { S.saved = ''; renderSavedNote(); }, 1600); }
+    function renderSavedNote() {
+        document.querySelectorAll('.acx-autosave').forEach(el => {
+            el.textContent = S.saved === 'saved' ? '✓ Saved' : S.saved === 'error' ? 'Couldn’t save — try again' : 'Changes save automatically';
+            el.className = 'acx-autosave' + (S.saved === 'saved' ? ' is-ok' : S.saved === 'error' ? ' is-err' : '');
         });
     }
+    const check = `<span class="acx-ok"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>`;
+    const card = (inner, cls = '') => `<section class="acx-card ${cls}">${inner}</section>`;
+    const head = (title, right = '', sub = '') => `<div class="acx-card__head"><h2>${title}</h2>${right}</div>${sub ? `<p class="acx-help">${sub}</p>` : ''}`;
+    const cardName = c => ({ VISA: 'Visa', MASTERCARD: 'Mastercard', AMEX: 'Amex', 'AMERICAN EXPRESS': 'Amex', DISCOVER: 'Discover' })[c.brand] || c.brand;
+    const booksOn = () => D.books.reduce((n, g) => n + g.books.filter(b => b.on).length, 0);
+    const booksAll = () => D.books.reduce((n, g) => n + g.books.length, 0);
 
-    tabs.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            activeTab = this.dataset.tab;
-            tabs.forEach(t => {
-                t.classList.toggle('acct-tab--active', t.dataset.tab === activeTab);
-                t.setAttribute('aria-selected', t.dataset.tab === activeTab ? 'true' : 'false');
-            });
-            applyTabs();
-        });
+    // ── Nav ──────────────────────────────────────────────────────────────
+    function renderNav() {
+        const badge = { notifications: SHARP ? S.rules.length + (S.alerts ? S.alerts.length : 0) : (S.alerts ? S.alerts.length : null), books: booksOn() };
+        $('acx-nav').innerHTML = SECTIONS.map(([k, l]) => `<button type="button" class="acx-nav__item${S.sec === k ? ' is-on' : ''}" data-act="sec" data-v="${k}" aria-current="${S.sec === k ? 'page' : 'false'}">${l}${badge[k] != null ? `<span class="acx-mono">${badge[k]}</span>` : ''}</button>`).join('');
+    }
+
+    // ── Plan & billing ───────────────────────────────────────────────────
+    function renderBilling() {
+        const B = D.billing;
+        const name = { sharp: 'Sharp', pro: 'Pro', free: 'Free' }[PLAN];
+        const cancelling = B.status === 'pending-cancel';
+        let status, buttons = '';
+        if (B.source === 'subscription') {
+            status = cancelling ? `Cancels on ${esc(B.ends || B.renews)} — you keep ${name} until then.`
+                : B.status === 'on-hold' ? 'On hold — your last payment didn’t go through. Update your payment method to keep your plan.'
+                : `${B.renews ? `Renews ${esc(B.renews)}` : 'Active'} · ${B.card ? `billed ${esc(B.interval)} to ${esc(cardName(B.card))} •••• ${esc(B.card.last4)}` : /manual/i.test(B.method || '') ? `billed ${esc(B.interval)}, paid manually each time` : B.method ? `billed ${esc(B.interval)} ${esc(B.method.replace(/^via\s+/i, 'via '))}` : `billed ${esc(B.interval)}`}`;
+            buttons = `<a class="acx-btn acx-btn--primary" href="${esc(D.urls.pricing)}">Change plan</a>`
+                + (cancelling ? `<button type="button" class="acx-btn" data-act="plan-resume">Resume plan</button>` : B.status === 'active' ? `<button type="button" class="acx-btn" data-act="plan-cancel">Cancel plan</button>` : '');
+        } else if (B.source === 'admin') {
+            status = 'Included with your admin account — there’s no subscription or billing.';
+        } else {
+            status = 'You’re on the free plan. Upgrade for every sportsbook, alternate lines, alerts and more.';
+            buttons = `<a class="acx-btn acx-btn--primary" href="${esc(D.urls.pricing)}">See plans</a>`;
+        }
+        const planCard = card(`<div class="acx-plan">
+                <div class="acx-plan__text"><span class="acx-label">CURRENT PLAN</span>
+                    <span class="acx-plan__name">${name}${B.price ? `<span class="acx-mono">${esc(B.price)}<em>/${esc(B.per)}</em></span>` : ''}${cancelling ? '<i class="acx-pill is-amber">Cancelling</i>' : B.status === 'on-hold' ? '<i class="acx-pill is-red">On hold</i>' : ''}</span>
+                    <span class="acx-help">${status}</span></div>
+                ${buttons ? `<div class="acx-plan__btns">${buttons}</div>` : ''}</div>
+            ${D.summary.length ? `<div class="acx-included"><div class="acx-card__head"><span class="acx-label">INCLUDED IN ${name.toUpperCase()}</span><a href="${esc(D.urls.pricing)}">Compare plans ›</a></div>
+                <div class="acx-feats">${D.summary.map(f => `<div>${check}<span>${esc(f)}</span></div>`).join('')}</div></div>` : ''}`);
+        const a = B.address;
+        const states = Object.entries(D.states);
+        const addrLines = [[a.first_name, a.last_name].filter(Boolean).join(' '), [a.address_1, a.address_2].filter(Boolean).join(', '),
+            [a.city, [a.state, a.postcode].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean);
+        const addrCard = S.editAddr
+            ? card(`${head('Billing address')}<form class="acx-form" id="acx-addr">
+                ${[['first_name', 'First name'], ['last_name', 'Last name'], ['address_1', 'Street address'], ['address_2', 'Apt, suite (optional)'], ['city', 'City']].map(([k, l]) => `<label>${l}<input name="${k}" value="${esc(a[k])}" autocomplete="${{ first_name: 'given-name', last_name: 'family-name', address_1: 'address-line1', address_2: 'address-line2', city: 'address-level2' }[k]}"></label>`).join('')}
+                <label>State<select name="state"><option value="">—</option>${states.map(([c, n]) => `<option value="${esc(c)}"${a.state === c ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+                <label>ZIP<input name="postcode" value="${esc(a.postcode)}" autocomplete="postal-code" inputmode="numeric"></label>
+                <input type="hidden" name="country" value="${esc(a.country || 'US')}">
+                <div class="acx-form__btns"><button type="submit" class="acx-btn acx-btn--primary">Save address</button><button type="button" class="acx-btn" data-act="addr-cancel">Cancel</button></div></form>`)
+            : card(`${head('Billing address', `<button type="button" class="acx-link" data-act="addr-edit">${addrLines.length ? 'Edit' : 'Add'}</button>`)}
+                ${addrLines.length ? `<span class="acx-addr">${addrLines.map(esc).join('<br>')}</span>` : '<span class="acx-help">No billing address yet.</span>'}
+                <span class="acx-note">Also sets your state for sportsbook availability.</span>`);
+        const pm = B.card
+            ? `<div class="acx-pm"><span class="acx-cardchip">${esc(B.card.brand.slice(0, 4))}</span><span><b class="acx-mono">•••• ${esc(B.card.last4)}</b><small>Expires ${esc(B.card.exp)}</small></span></div>`
+            : `<span class="acx-help">${B.method && !/manual/i.test(B.method) ? esc(B.method) : 'No saved payment method.'}</span>`;
+        const pmCard = card(`${head('Payment method', B.source !== 'admin' ? `<a href="${esc(B.payment_url)}">${B.card ? 'Update' : 'Add'}</a>` : '')}${pm}`);
+        const inv = B.invoices;
+        const pill = s => `<i class="acx-pill ${s === 'Paid' ? 'is-green' : s === 'Trial' ? 'is-blue' : s === 'Refunded' || s === 'Cancelled' ? '' : 'is-red'}">${esc(s)}</i>`;
+        const invCard = `<section class="acx-table"><div class="acx-table__head">Billing history</div>
+            ${inv.length ? inv.map(i => `<div class="acx-inv"><span>${esc(i.date)}</span><span class="acx-ell acx-dim">${esc(i.desc)}</span><span class="acx-mono acx-r">${esc(i.amt)}</span>${pill(i.status)}<a href="${esc(i.url)}">Receipt</a></div>`).join('')
+                : '<div class="acx-inv acx-inv--empty">No payments yet.</div>'}</section>`;
+        return planCard + `<div class="acx-pair">${pmCard}${addrCard}</div>` + invCard;
+    }
+
+    // ── Notifications ────────────────────────────────────────────────────
+    function ruleRow(r, i) {
+        const t = RULE_TYPES[r.type] || RULE_TYPES.arbitrage;
+        const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${l}</option>`).join('');
+        const val = r.threshold != null && r.threshold >= t.min && r.threshold <= t.max ? r.threshold : t.def;
+        return `<div class="acx-rule" data-i="${i}"><div class="acx-rule__sentence">
+            <span class="acx-dim">When</span>
+            <select class="acx-pillsel" data-f="type" aria-label="Rule type">${opt(Object.entries(RULE_TYPES).map(([k, v]) => [k, v.label]), r.type)}</select>
+            ${t.verb ? `<span class="acx-dim">${t.verb}</span><span class="acx-step"><button type="button" data-act="rule-step" data-d="-1" aria-label="Lower">−</button><b class="acx-mono">${val}${t.unit}</b><button type="button" data-act="rule-step" data-d="1" aria-label="Raise">+</button></span>` : ''}
+            ${t.outcome ? `<span class="acx-dim">as</span><select class="acx-pillsel" data-f="outcome" aria-label="Result">${opt([['any', 'Any result'], ['win', 'A win'], ['loss', 'A loss']], r.outcome)}</select>` : ''}
+            ${t.sport ? `<span class="acx-dim">${r.type === 'daily_digest' ? 'for' : 'in'}</span><select class="acx-pillsel" data-f="sport" aria-label="Sport">${opt(SPORTS, r.sport)}</select>` : ''}
+            <span class="acx-nowrap"><span class="acx-dim">via</span> <select class="acx-pillsel" data-f="channel" aria-label="Send by">${opt(CHANNELS, r.channel)}</select></span>
+            </div><button type="button" class="acx-x" data-act="rule-del" title="Delete rule" aria-label="Delete rule">×</button></div>`;
+    }
+    function renderNotifications() {
+        const pushOn = S.push === true;
+        const pushTxt = S.push === 'unsupported' ? 'Push notifications aren’t supported in this browser.'
+            : S.push === 'denied' ? 'Notifications are blocked for this site. Allow them in your browser settings, then try again.'
+            : pushOn ? 'On for this browser. Alerts arrive even when xstatiq is closed.' : 'Get alerts instantly on this device, even when xstatiq is closed.';
+        let h = `<section class="acx-card acx-push${pushOn ? ' is-on' : ''}"><div><h2>Push notifications</h2><span class="acx-help">${pushTxt}</span></div>
+            ${S.push === 'unsupported' ? '' : `<button type="button" class="acx-btn ${pushOn ? '' : 'acx-btn--primary'}" data-act="push" ${S.push == null ? 'disabled' : ''}>${pushOn ? 'Turn off' : 'Enable on this device'}</button>`}</section>`;
+        h += card(SHARP
+            ? `${head('Rules', '', 'Get notified when any prop hits your threshold. Each rule fires at most once per prop per day.')}
+               ${S.rules.map(ruleRow).join('')}
+               <div class="acx-rules__foot"><button type="button" class="acx-dashed" data-act="rule-add">+ Add rule</button><span class="acx-autosave">Changes save automatically</span></div>`
+            : `${head('Rules', '', 'Get notified when any prop hits an arbitrage, Best Value, EV or line-move threshold.')}<div class="acx-upsell">Notification rules are part of the Sharp plan. <a href="${esc(D.urls.pricing)}">See plans ›</a></div>`);
+        const al = S.alerts;
+        const alertRow = a => `<div class="acx-alert"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" fill="none"/></svg>
+            <span class="acx-ell"><b>${esc(a.player)}</b> <span class="acx-dim2">${esc(a.yesno ? (a.side === 'over' ? 'Yes · ' : 'No · ') + a.label : (a.side === 'over' ? 'Over ' : 'Under ') + String(a.line).replace(/\.0+$/, '') + ' ' + a.label)}</span></span>
+            <span class="acx-alert__at">at <b class="acx-mono">${fmtO(a.target)}</b>${a.line_move ? ' or a line move' : ''} · now <span class="acx-mono">${fmtO(a.now)}</span></span>
+            <button type="button" class="acx-x" data-act="alert-del" data-id="${a.id}" aria-label="Delete alert for ${esc(a.player)}">×</button></div>`;
+        h += card(`${head(`Prop alerts <span class="acx-mono acx-count">${al ? al.length : ''}</span>`, `<a href="${esc(D.urls.watchlist)}">Manage in Watchlist ›</a>`, 'Price alerts you’ve set on individual props. Each fires once when the target is reached.')}
+            ${al == null ? '<span class="acx-help">Loading…</span>' : al.length ? al.map(alertRow).join('') : '<span class="acx-help">No active alerts. Tap the bell on a saved prop to set one.</span>'}`);
+        return h;
+    }
+
+    // ── Sportsbooks ──────────────────────────────────────────────────────
+    function renderBooks() {
+        const stateGroup = D.books.find(g => g.key === 'state');
+        const presets = [stateGroup ? ['state', `Legal in ${esc(D.billing.address.state)} only`] : ['licensed', 'US-licensed only'], ['all', 'Select all'], ['none', 'Clear']];
+        return card(`${head(`My sportsbooks <span class="acx-mono acx-count">${booksOn()} of ${booksAll()}</span>`, '', 'Choose which books show as odds columns and links. Edge, EV and fair odds always use every book.')}
+            <div class="acx-presets">${presets.map(([k, l]) => `<button type="button" class="acx-preset" data-act="books-preset" data-v="${k}">${l}</button>`).join('')}</div>
+            ${D.books.map((g, gi) => `<div class="acx-bgroup"><div><span class="acx-label">${esc(g.title)}</span> <span class="acx-help acx-help--sm">${esc(g.sub)}</span></div>
+                <div class="acx-bgrid">${g.books.map((b, bi) => `<button type="button" class="acx-bchip${b.on ? ' is-on' : ''}" data-act="book" data-g="${gi}" data-b="${bi}" role="checkbox" aria-checked="${b.on}"><span class="acx-box">${b.on ? '✓' : ''}</span><span class="acx-ell">${esc(b.name)}</span></button>`).join('')}</div></div>`).join('')}
+            ${!stateGroup ? `<span class="acx-note">Availability differs by state. Set your billing address to see the books licensed where you are once we have your state’s list.</span>` : ''}
+            <span class="acx-autosave">Changes save automatically</span>`);
+    }
+    let booksT = null;
+    function saveBooks() {
+        clearTimeout(booksT);
+        booksT = setTimeout(() => {
+            const all = D.books.every(g => g.books.every(b => b.on));
+            const keys = D.books.flatMap(g => g.books.filter(b => b.on).map(b => b.key));
+            post('statsight_save_active_books', { books: all ? 'null' : JSON.stringify(keys) }).then(j => flashSaved(!!j.success)).catch(() => flashSaved(false));
+        }, 400);
+    }
+
+    // ── Privacy & community ──────────────────────────────────────────────
+    const PRIV = [['watch', 'Public watchlist', 'Others can follow you and see the props you track.', 'statsight_set_public_watchlist'],
+        ['record', 'Public pick record', `Show your W/L and appear on the leaderboard (${D.record.min}+ graded picks).`, 'statsight_set_record_public'],
+        ['colls', 'Public collections', 'Show your saved groups on your profile.', 'statsight_set_collections_public']];
+    function renderPrivacy() {
+        const r = D.record, pct = Math.min(100, r.n30 / r.min * 100);
+        const f = S.following;
+        return `<section class="acx-card acx-toggles">${PRIV.map(([k, l, sub]) => `<button type="button" class="acx-toggle" data-act="priv" data-v="${k}" role="switch" aria-checked="${D.privacy[k]}"><span><b>${l}</b><small>${sub}</small></span><i class="acx-switch${D.privacy[k] ? ' is-on' : ''}"></i></button>`).join('')}</section>
+            <div class="acx-pair">
+            ${card(`${head('Your pick record', `<a href="${esc(D.urls.profile)}">View profile ›</a>`)}
+                <span class="acx-rec"><b class="acx-mono">${r.w}–${r.l}${r.p ? ` <small>· ${r.p}P</small>` : ''}</b><span class="acx-help">${r.w + r.l + r.p} graded pick${r.w + r.l + r.p === 1 ? '' : 's'}</span></span>
+                <div class="acx-progress"><div><span>Progress to the leaderboard (last 30 days)</span><span class="acx-mono">${Math.min(r.n30, r.min)} / ${r.min}</span></div><i><em style="width:${pct}%"></em></i>
+                <span class="acx-note">Only props saved before game start count toward your record.</span></div>`)}
+            ${card(`${head(`Following <span class="acx-mono acx-count">${f ? f.length : ''}</span>`, `<a href="${esc(D.urls.community)}">Discover ›</a>`)}
+                ${f == null ? '<span class="acx-help">Loading…</span>' : f.length ? f.map(u => `<div class="acx-follow"><a href="${esc(D.urls.community + 'user/' + u.user_id + '/')}"><span class="acx-av acx-av--sm">${esc(String(u.display_name || '?').charAt(0).toUpperCase())}</span><b>${esc(u.display_name)}</b></a><button type="button" class="acx-link acx-link--dim" data-act="unfollow" data-id="${u.user_id}">Unfollow</button></div>`).join('') : '<span class="acx-help">You’re not following anyone.</span>'}`)}
+            </div>`;
+    }
+
+    // ── Profile & security ───────────────────────────────────────────────
+    function renderProfile() {
+        const u = D.user;
+        const field = (name, label, val, hint, attrs = '') => `<label>${label}<input name="${name}" value="${esc(val)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+        return card(`${head('Profile')}<form class="acx-form acx-form--grid" id="acx-profile">
+                ${field('first_name', 'First name', u.first, '', 'autocomplete="given-name"')}
+                ${field('last_name', 'Last name', u.last, '', 'autocomplete="family-name"')}
+                ${field('display_name', 'Display name', u.name, 'Shown on your public profile and leaderboard', 'maxlength="60" required')}
+                ${field('login', 'Username', u.login, 'Used to sign in · can’t be changed', 'readonly aria-readonly="true"')}
+                ${field('email', 'Email', u.email, u.pendingEmail ? `Waiting for you to confirm ${esc(u.pendingEmail)} — check that inbox` : 'Used for login, receipts and email alerts. Changing it sends a confirmation link.', 'type="email" autocomplete="email" required')}
+                <div class="acx-form__btns"><button type="submit" class="acx-btn acx-btn--primary">Save changes</button><span class="acx-help" id="acx-profile-msg">${esc(S.profileMsg)}</span></div></form>`)
+            + `<section class="acx-card acx-row"><div><h2>Password</h2><span class="acx-help">${u.pw ? 'Last changed ' + esc(u.pw) : 'Use a long password you don’t use elsewhere.'}</span></div><button type="button" class="acx-btn" data-act="pw">Change password</button></section>`
+            + `<section class="acx-card acx-row acx-danger"><div><h2>Delete account</h2><span class="acx-help">Scheduled for 30 days, reversible from your confirmation email.${PLAN !== 'free' && D.billing.source === 'subscription' ? ` Your ${PLAN === 'sharp' ? 'Sharp' : 'Pro'} plan stops renewing immediately.` : ''}</span></div><button type="button" class="acx-btn acx-btn--danger" data-act="delete">Delete account…</button></section>`;
+    }
+
+    // ── Render ───────────────────────────────────────────────────────────
+    function render() {
+        renderNav();
+        $('acx-main').innerHTML = { billing: renderBilling, notifications: renderNotifications, books: renderBooks, privacy: renderPrivacy, profile: renderProfile }[S.sec]();
+        renderSavedNote();
+    }
+    function go(sec) {
+        S.sec = sec;
+        history.replaceState(null, '', D.urls.account + (sec === 'billing' ? '' : '?section=' + sec));
+        render(); load();
+        if (window.matchMedia('(max-width: 759px)').matches) $('acx-main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function load() {
+        if (S.sec === 'notifications') {
+            if (S.alerts == null) post('statsight_acct_alerts', {}).then(j => { S.alerts = j.success ? j.data : []; render(); });
+            if (S.push == null) checkPush();
+        }
+        if (S.sec === 'privacy' && S.following == null) {
+            fetch(AJAX + '?' + new URLSearchParams({ action: 'statsight_get_following', nonce: NONCE }), { credentials: 'same-origin' }).then(r => r.json())
+                .then(j => { S.following = j.success ? j.data : []; render(); });
+        }
+    }
+
+    // ── Rules autosave ───────────────────────────────────────────────────
+    let rulesT = null;
+    function saveRules() {
+        clearTimeout(rulesT);
+        rulesT = setTimeout(() => {
+            const rules = S.rules.map(r => { const t = RULE_TYPES[r.type]; return { id: r.id, type: r.type, threshold: t.verb ? (r.threshold != null && r.threshold >= t.min && r.threshold <= t.max ? r.threshold : t.def) : null, sport: r.sport, outcome: r.outcome, channel: r.channel }; });
+            fetch(AJAX + '?' + new URLSearchParams({ action: 'statsight_save_notifications', nonce: NONCE, rules: JSON.stringify(rules) }), { credentials: 'same-origin' })
+                .then(r => r.json()).then(j => flashSaved(!!j.success)).catch(() => flashSaved(false));
+        }, 350);
+    }
+
+    // ── Push ─────────────────────────────────────────────────────────────
+    function checkPush() {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) { S.push = 'unsupported'; render(); return; }
+        if (Notification.permission === 'denied') { S.push = 'denied'; render(); return; }
+        navigator.serviceWorker.getRegistration().then(reg => reg ? reg.pushManager.getSubscription() : null)
+            .then(sub => { S.push = !!sub; render(); }).catch(() => { S.push = false; render(); });
+    }
+    const b64 = s => { const p = '='.repeat((4 - s.length % 4) % 4); const raw = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...raw].map(c => c.charCodeAt(0))); };
+    async function togglePush() {
+        try {
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                await post('statsight_push_unsubscribe', { endpoint: sub.endpoint }, EV_NONCE);
+                await sub.unsubscribe(); S.push = false; toast('Push notifications are off for this device');
+            } else {
+                if (!D.vapid) { toast('Push notifications aren’t set up yet.'); return; }
+                const ns = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(D.vapid) });
+                await post('statsight_push_subscribe', { endpoint: ns.endpoint, p256dh: btoa(String.fromCharCode(...new Uint8Array(ns.getKey('p256dh')))), auth: btoa(String.fromCharCode(...new Uint8Array(ns.getKey('auth')))) }, EV_NONCE);
+                S.push = true; toast('Push notifications are on for this device');
+            }
+        } catch (err) {
+            if (err && err.name === 'NotAllowedError') S.push = 'denied'; else toast('Something went wrong: ' + (err && err.message || 'try again'));
+        }
+        render();
+    }
+
+    // ── Modals ───────────────────────────────────────────────────────────
+    function modal(html) { const m = $('acx-modal'); m.innerHTML = `<div class="acx-dialog" role="dialog" aria-modal="true">${html}</div>`; m.hidden = false; m.querySelector('input,button')?.focus(); }
+    function closeModal() { $('acx-modal').hidden = true; $('acx-modal').innerHTML = ''; }
+    $('acx-modal').addEventListener('click', e => { if (e.target.id === 'acx-modal' || e.target.closest('[data-act="modal-close"]')) closeModal(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('acx-modal').hidden) closeModal(); });
+
+    // ── Events ───────────────────────────────────────────────────────────
+    const root = $('acx');
+    root.addEventListener('change', e => {
+        const row = e.target.closest('.acx-rule');
+        if (!row || !e.target.dataset.f) return;
+        const r = S.rules[+row.dataset.i];
+        r[e.target.dataset.f] = e.target.value;
+        if (e.target.dataset.f === 'type') { const t = RULE_TYPES[r.type]; r.threshold = t.verb ? t.def : null; }
+        render(); saveRules();
     });
-
-    applyTabs();
-    window.addEventListener('resize', applyTabs);
-
-    const nonce    = <?php echo wp_json_encode( wp_create_nonce( 'statsight_account' ) ); ?>;
-    const ajaxUrl  = <?php echo wp_json_encode( admin_url( 'admin-ajax.php' ) ); ?>;
-    const swNonce  = <?php echo wp_json_encode( wp_create_nonce( 'statsight_events' ) ); ?>;
-    const vapidKey = <?php echo wp_json_encode( defined( 'STATSIGHT_VAPID_PUBLIC' ) ? STATSIGHT_VAPID_PUBLIC : '' ); ?>;
-
-    // ── Push notification toggle ───────────────────────────────────────────
-    (function () {
-        const btn    = document.getElementById('push-toggle-btn');
-        const label  = document.getElementById('push-toggle-label');
-        const status = document.getElementById('push-toggle-status');
-
-        if (!btn || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-            if (btn) btn.disabled = true;
-            if (status) status.textContent = 'Push notifications are not supported in this browser.';
-            return;
-        }
-
-        function urlBase64ToUint8Array(base64String) {
-            const padding = '='.repeat((4 - base64String.length % 4) % 4);
-            const base64  = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-            const raw     = atob(base64);
-            return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
-        }
-
-        function updateUI(subscribed) {
-            label.textContent = subscribed ? 'Disable Push Notifications' : 'Enable Push Notifications';
-            btn.classList.toggle('push-toggle-btn--active', subscribed);
-            status.textContent = subscribed ? 'Push notifications are enabled on this device.' : '';
-        }
-
-        function postAjax(action, body) {
-            return fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action, nonce: swNonce, ...body }).toString(),
-            }).then(r => r.json());
-        }
-
-        // Check current state.
-        navigator.serviceWorker.ready.then(reg => {
-            reg.pushManager.getSubscription().then(sub => updateUI(!!sub));
-        });
-
-        btn.addEventListener('click', async () => {
-            btn.disabled = true;
-            try {
-                const reg = await navigator.serviceWorker.ready;
-                const sub = await reg.pushManager.getSubscription();
-
-                if (sub) {
-                    // Unsubscribe.
-                    await postAjax('statsight_push_unsubscribe', { endpoint: sub.endpoint });
-                    await sub.unsubscribe();
-                    updateUI(false);
-                } else {
-                    // Subscribe — requires VAPID public key.
-                    if (!vapidKey) {
-                        status.textContent = 'Push notifications are not configured yet.';
-                        return;
-                    }
-                    const newSub = await reg.pushManager.subscribe({
-                        userVisibleOnly:      true,
-                        applicationServerKey: urlBase64ToUint8Array(vapidKey),
-                    });
-                    const key  = newSub.getKey('p256dh');
-                    const auth = newSub.getKey('auth');
-                    await postAjax('statsight_push_subscribe', {
-                        endpoint: newSub.endpoint,
-                        p256dh:   btoa(String.fromCharCode(...new Uint8Array(key))),
-                        auth:     btoa(String.fromCharCode(...new Uint8Array(auth))),
-                    });
-                    updateUI(true);
-                }
-            } catch (err) {
-                status.textContent = err.name === 'NotAllowedError'
-                    ? 'Permission denied. Enable notifications in your browser settings.'
-                    : 'Something went wrong: ' + err.message;
-            } finally {
+    root.addEventListener('submit', e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const btn = e.target.querySelector('[type="submit"]');
+        btn.disabled = true;
+        if (e.target.id === 'acx-addr') {
+            post('statsight_acct_address', Object.fromEntries(f)).then(j => {
                 btn.disabled = false;
-            }
-        });
-    }());
-
-    // ── Notification rule builder ──────────────────────────────────────────
-
-    const RULE_TYPES = [
-        {
-            key:       'arbitrage',
-            label:     'Arbitrage opportunity',
-            desc:      'Arb % exceeds threshold',
-            threshold: { label: 'Arb %', unit: '%', min: 1, max: 100, default: 5 },
-            sport:     true,
-        },
-        {
-            key:       'best_value',
-            label:     'Best Value edge',
-            desc:      'Prop edge exceeds threshold',
-            threshold: { label: 'Edge', unit: '%', min: 0.5, max: 20, default: 3, step: 0.5 },
-            sport:     true,
-        },
-        {
-            key:       'line_move',
-            label:     'Line moves on watchlist prop',
-            desc:      'A saved prop moves by threshold',
-            threshold: { label: 'Move', unit: 'pts', min: 0.5, max: 10, default: 1, step: 0.5 },
-            sport:     false,
-        },
-        {
-            key:       'ev_threshold',
-            label:     'EV% threshold',
-            desc:      'Prop EV% exceeds threshold',
-            threshold: { label: 'EV%', unit: '%', min: 1, max: 50, default: 5 },
-            sport:     true,
-        },
-        {
-            key:       'watchlist_result',
-            label:     'Watchlist prop settles',
-            desc:      'A tracked prop hits or misses',
-            threshold: null,
-            sport:     false,
-            outcome:   true,
-        },
-        {
-            key:       'daily_digest',
-            label:     'Daily Best Value digest',
-            desc:      'Late-morning (11am ET) summary of top-edge props',
-            threshold: null,
-            sport:     true,
-        },
-    ];
-
-    const SPORTS = [
-        { key: 'all',                    label: 'All Sports' },
-        { key: 'basketball_nba',         label: 'NBA' },
-        { key: 'basketball_wnba',        label: 'WNBA' },
-        { key: 'americanfootball_nfl',   label: 'NFL' },
-        { key: 'baseball_mlb',           label: 'MLB' },
-        { key: 'icehockey_nhl',          label: 'NHL' },
-        { key: 'basketball_ncaab',       label: 'NCAAB' },
-        { key: 'americanfootball_ncaaf', label: 'NCAAF' },
-        { key: 'mma_mixed_martial_arts', label: 'MMA' },
-        { key: 'soccer_epl',             label: 'EPL' },
-        { key: 'soccer_usa_mls',         label: 'MLS' },
-    ];
-
-    const rulesList  = document.getElementById('notif-rules-list');
-    const emptyState = document.getElementById('notif-empty');
-    const addBtn     = document.getElementById('notif-add-btn');
-    const saveBtn    = document.getElementById('acct-notif-save');
-    const saveStatus = document.getElementById('acct-notif-status');
-
-    let rules  = <?php echo wp_json_encode( json_decode( $notif_rules, true ) ?: [] ); ?>;
-    let nextId = Date.now();
-
-    function getType(key) {
-        return RULE_TYPES.find(t => t.key === key) || RULE_TYPES[0];
-    }
-
-    function buildTypeOptions(selected) {
-        return RULE_TYPES.map(t =>
-            `<option value="${t.key}" ${t.key === selected ? 'selected' : ''}>${t.label}</option>`
-        ).join('');
-    }
-
-    function buildSportOptions(selected) {
-        return SPORTS.map(s =>
-            `<option value="${s.key}" ${s.key === selected ? 'selected' : ''}>${s.label}</option>`
-        ).join('');
-    }
-
-    function renderThreshold(type, value) {
-        if (!type.threshold) return '';
-        const t    = type.threshold;
-        const step = t.step || 1;
-        // Values outside the range (e.g. old points-based edge thresholds) fall back to the default.
-        if (value == null || value > t.max) value = t.default;
-        return `
-            <div class="notif-rule__field">
-                <label class="notif-rule__field-label">${t.label}</label>
-                <div class="notif-rule__input-wrap">
-                    <div class="num-stepper">
-                        <button class="num-stepper__btn" type="button" data-step="-${step}" aria-label="Decrease">&#x2212;</button>
-                        <input
-                            type="number"
-                            class="notif-rule__input notif-threshold"
-                            value="${value}"
-                            min="${t.min}"
-                            max="${t.max}"
-                            step="${step}"
-                            aria-label="${t.label}"
-                        >
-                        <button class="num-stepper__btn" type="button" data-step="${step}" aria-label="Increase">&#x2B;</button>
-                    </div>
-                    <span class="notif-rule__unit">${t.unit}</span>
-                </div>
-            </div>`;
-    }
-
-    function renderSport(type, value) {
-        if (!type.sport) return '';
-        return `
-            <div class="notif-rule__field">
-                <label class="notif-rule__field-label">Sport</label>
-                <select class="notif-rule__select notif-sport" aria-label="Sport">
-                    ${buildSportOptions(value || 'all')}
-                </select>
-            </div>`;
-    }
-
-    function renderOutcome(type, value) {
-        if (!type.outcome) return '';
-        return `
-            <div class="notif-rule__field">
-                <label class="notif-rule__field-label">Outcome</label>
-                <select class="notif-rule__select notif-outcome" aria-label="Outcome">
-                    <option value="any"  ${(value || 'any') === 'any'  ? 'selected' : ''}>Win or Loss</option>
-                    <option value="win"  ${value === 'win'             ? 'selected' : ''}>Win only</option>
-                    <option value="loss" ${value === 'loss'            ? 'selected' : ''}>Loss only</option>
-                </select>
-            </div>`;
-    }
-
-    function renderRule(rule) {
-        const type = getType(rule.type);
-        const el   = document.createElement('div');
-        el.className  = 'notif-rule';
-        el.dataset.id = rule.id;
-        el.innerHTML  = `
-            <div class="notif-rule__summary">
-                <div class="notif-rule__field notif-rule__field--type">
-                    <label class="notif-rule__field-label">Notify me when</label>
-                    <select class="notif-rule__select notif-type" aria-label="Notification type">
-                        ${buildTypeOptions(rule.type)}
-                    </select>
-                </div>
-                ${renderThreshold(type, rule.threshold)}
-                ${renderSport(type, rule.sport)}
-                ${renderOutcome(type, rule.outcome)}
-                <button class="notif-rule__remove" aria-label="Remove rule" title="Remove">&#x2715;</button>
-            </div>`;
-
-        el.querySelector('.notif-type').addEventListener('change', function () {
-            const newType = getType(this.value);
-            el.querySelectorAll('.notif-rule__field:not(.notif-rule__field--type)').forEach(f => f.remove());
-            const removeBtn     = el.querySelector('.notif-rule__remove');
-            const thresholdHtml = renderThreshold(newType, newType.threshold?.default ?? null);
-            const sportHtml     = renderSport(newType, 'all');
-            const outcomeHtml   = renderOutcome(newType, 'any');
-            removeBtn.insertAdjacentHTML('beforebegin', thresholdHtml + sportHtml + outcomeHtml);
-        });
-
-        el.querySelector('.notif-rule__remove').addEventListener('click', function () {
-            rules = rules.filter(r => r.id !== rule.id);
-            el.classList.add('notif-rule--removing');
-            el.addEventListener('animationend', function () {
-                el.remove();
-                updateEmpty();
-            }, { once: true });
-        });
-
-        return el;
-    }
-
-    function getRuleValues(el) {
-        const typeEl      = el.querySelector('.notif-type');
-        const thresholdEl = el.querySelector('.notif-threshold');
-        const sportEl     = el.querySelector('.notif-sport');
-        const outcomeEl   = el.querySelector('.notif-outcome');
-        return {
-            id:        el.dataset.id,
-            type:      typeEl?.value || 'arbitrage',
-            threshold: thresholdEl ? parseFloat(thresholdEl.value) : null,
-            sport:     sportEl?.value || 'all',
-            outcome:   outcomeEl?.value || null,
-        };
-    }
-
-    function updateEmpty() {
-        emptyState.hidden = rulesList.children.length > 0;
-    }
-
-    function renderAll() {
-        rulesList.innerHTML = '';
-        rules.forEach(rule => rulesList.appendChild(renderRule(rule)));
-        updateEmpty();
-    }
-
-    addBtn.addEventListener('click', function () {
-        const newRule = { id: String(nextId++), type: 'arbitrage', threshold: 5, sport: 'all' };
-        rules.push(newRule);
-        const el = renderRule(newRule);
-        rulesList.appendChild(el);
-        updateEmpty();
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-
-    saveBtn.addEventListener('click', function () {
-        const current = Array.from(rulesList.querySelectorAll('.notif-rule')).map(getRuleValues);
-
-        saveBtn.disabled      = true;
-        saveStatus.textContent = '';
-        saveStatus.className  = 'acct-save-status';
-
-        const data = new URLSearchParams({
-            action: 'statsight_save_notifications',
-            nonce:  nonce,
-            rules:  JSON.stringify(current),
-        });
-
-        fetch(ajaxUrl + '?' + data.toString())
-            .then(r => r.json())
-            .then(function (json) {
-                saveBtn.disabled = false;
-                if (json.success) {
-                    rules = current;
-                    saveStatus.textContent = 'Saved.';
-                    saveStatus.classList.add('acct-save-status--ok');
-                } else {
-                    saveStatus.textContent = 'Failed to save. Please try again.';
-                    saveStatus.classList.add('acct-save-status--err');
-                }
-            })
-            .catch(function () {
-                saveBtn.disabled       = false;
-                saveStatus.textContent = 'Network error. Please try again.';
-                saveStatus.classList.add('acct-save-status--err');
+                if (!j.success) { toast(j.data?.message || 'Couldn’t save the address.'); return; }
+                D.billing = j.data.billing; D.books = j.data.books; S.editAddr = false; toast('Billing address saved'); render();
             });
-    });
-
-    renderAll();
-
-    // ── Sportsbook preferences ────────────────────────────────────────────
-    (function () {
-        const selectAllChk = document.getElementById('book-select-all');
-        const bookChecks   = document.querySelectorAll('.book-pref-check');
-        const bookSaveBtn  = document.getElementById('acct-books-save');
-        const bookStatus   = document.getElementById('acct-books-status');
-
-        if (!selectAllChk) return;
-
-        function syncSelectAll() {
-            const total   = bookChecks.length;
-            const checked = Array.from(bookChecks).filter(c => c.checked).length;
-            selectAllChk.checked       = checked === total;
-            selectAllChk.indeterminate = checked > 0 && checked < total;
+        } else if (e.target.id === 'acx-profile') {
+            post('statsight_acct_profile', { first_name: f.get('first_name'), last_name: f.get('last_name'), display_name: f.get('display_name'), email: f.get('email') }).then(j => {
+                btn.disabled = false;
+                if (!j.success) { S.profileMsg = j.data?.message || 'Couldn’t save.'; render(); return; }
+                D.user.first = f.get('first_name'); D.user.last = f.get('last_name'); D.user.name = f.get('display_name');
+                if (j.data.pending_email) D.user.pendingEmail = j.data.pending_email;
+                S.profileMsg = j.data.pending_email ? `Saved. We sent a confirmation link to ${j.data.pending_email}.` : 'Saved.';
+                render();
+            });
+        } else if (e.target.id === 'acx-pw') {
+            if (f.get('new') !== f.get('confirm')) { $('acx-pw-err').textContent = 'The new passwords don’t match.'; btn.disabled = false; return; }
+            post('statsight_acct_password', { current: f.get('current'), new: f.get('new') }).then(j => {
+                btn.disabled = false;
+                if (!j.success) { $('acx-pw-err').textContent = j.data?.message || 'Couldn’t change your password.'; return; }
+                D.user.pw = 'just now'; closeModal(); toast('Password changed'); render();
+            });
         }
-
-        selectAllChk.addEventListener('change', function () {
-            bookChecks.forEach(c => { c.checked = this.checked; });
-        });
-
-        bookChecks.forEach(c => c.addEventListener('change', syncSelectAll));
-
-        syncSelectAll();
-
-        bookSaveBtn.addEventListener('click', function () {
-            const checked = Array.from(bookChecks).filter(c => c.checked).map(c => c.value);
-            if (checked.length === 0) {
-                bookStatus.textContent = 'Select at least one book.';
-                bookStatus.className   = 'acct-save-status acct-save-status--err';
+    });
+    root.addEventListener('input', e => {
+        if (e.target.id === 'acx-del-input') $('acx-del-go').disabled = e.target.value.trim() !== 'DELETE';
+    });
+    root.addEventListener('click', e => {
+        const b = e.target.closest('[data-act]');
+        if (!b) return;
+        const act = b.dataset.act;
+        if (act === 'sec') return go(b.dataset.v);
+        if (act === 'addr-edit') { S.editAddr = true; render(); return; }
+        if (act === 'addr-cancel') { S.editAddr = false; render(); return; }
+        if (act === 'plan-cancel' || act === 'plan-resume') {
+            const cancel = act === 'plan-cancel';
+            if (cancel) {
+                modal(`<h3>Cancel your plan?</h3><p>Your plan stops renewing. You keep every feature until ${esc(D.billing.renews || 'the end of this billing period')}, and you can resume any time before then.</p>
+                    <div class="acx-dialog__btns"><button type="button" class="acx-btn" data-act="modal-close">Keep plan</button><button type="button" class="acx-btn acx-btn--danger" data-act="plan-cancel-go">Cancel plan</button></div>`);
                 return;
             }
-
-            const allSelected = checked.length === bookChecks.length;
-            const books       = allSelected ? 'null' : JSON.stringify(checked);
-
-            bookSaveBtn.disabled   = true;
-            bookStatus.textContent = '';
-            bookStatus.className   = 'acct-save-status';
-
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_save_active_books', nonce, books }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    bookSaveBtn.disabled = false;
-                    if (json.success) {
-                        bookStatus.textContent = 'Saved.';
-                        bookStatus.classList.add('acct-save-status--ok');
-                    } else {
-                        bookStatus.textContent = 'Failed to save. Please try again.';
-                        bookStatus.classList.add('acct-save-status--err');
-                    }
-                })
-                .catch(function () {
-                    bookSaveBtn.disabled   = false;
-                    bookStatus.textContent = 'Network error. Please try again.';
-                    bookStatus.classList.add('acct-save-status--err');
-                });
-        });
-    }());
-
-    // ── Custom stepper buttons ─────────────────────────────────────────────
-    document.getElementById('notif-rules-list').addEventListener('click', function (e) {
-        const btn = e.target.closest('.num-stepper__btn');
-        if (!btn) return;
-        const input = btn.closest('.num-stepper').querySelector('input[type="number"]');
-        if (!input) return;
-        const step  = parseFloat(btn.dataset.step);
-        const min   = parseFloat(input.min);
-        const max   = parseFloat(input.max);
-        const val   = parseFloat(input.value) || 0;
-        input.value = Math.min(max, Math.max(min, val + step));
-    });
-
-    // ── Delete account modal ───────────────────────────────────────────────
-
-    const deleteBtn    = document.getElementById('acct-delete-btn');
-    const modal        = document.getElementById('acct-delete-modal');
-    const cancelBtn    = document.getElementById('acct-delete-cancel');
-    const confirmInput = document.getElementById('acct-delete-confirm');
-    const confirmBtn   = document.getElementById('acct-delete-confirm-btn');
-    const errorMsg     = document.getElementById('acct-delete-error');
-
-    function openModal() {
-        modal.removeAttribute('hidden');
-        requestAnimationFrame(function () { modal.classList.add('is-open'); });
-        document.body.style.overflow = 'hidden';
-        confirmInput.value  = '';
-        confirmBtn.disabled = true;
-        errorMsg.hidden     = true;
-        setTimeout(function () { confirmInput.focus(); }, 50);
-    }
-
-    function closeModal() {
-        modal.classList.remove('is-open');
-        document.body.style.overflow = '';
-        modal.addEventListener('transitionend', function hide() {
-            modal.setAttribute('hidden', '');
-            modal.removeEventListener('transitionend', hide);
-        });
-    }
-
-    deleteBtn.addEventListener('click', openModal);
-    cancelBtn.addEventListener('click', closeModal);
-
-    modal.addEventListener('click', function (e) {
-        if (e.target === modal) closeModal();
-    });
-
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && !modal.hasAttribute('hidden')) closeModal();
-    });
-
-    confirmInput.addEventListener('input', function () {
-        confirmBtn.disabled = confirmInput.value.trim() !== 'DELETE';
-    });
-
-    confirmBtn.addEventListener('click', function () {
-        if (confirmInput.value.trim() !== 'DELETE') return;
-
-        confirmBtn.disabled    = true;
-        confirmBtn.textContent = 'Scheduling deletion…';
-        errorMsg.hidden        = true;
-
-        const params = new URLSearchParams({
-            action: 'statsight_delete_account',
-            nonce:  nonce,
-        });
-
-        fetch(ajaxUrl + '?' + params.toString(), { method: 'POST' })
-            .then(r => r.json())
-            .then(function (json) {
-                if (json.success) {
-                    modal.innerHTML = `<div class="acct-modal" style="text-align:center">
-                        <p style="font-size:1.25rem;font-weight:700;margin:0 0 12px;">Deletion scheduled</p>
-                        <p style="color:rgba(240,242,247,0.7);margin:0 0 24px;">Your account will be deleted on <strong style="color:#f0f2f7">${json.data?.deletion_date ?? 'in 30 days'}</strong>. Check your email for a reactivation link.</p>
-                        <p style="color:rgba(240,242,247,0.5);font-size:0.85rem;">You have been logged out.</p>
-                    </div>`;
-                    setTimeout(function () {
-                        window.location.href = <?php echo wp_json_encode( home_url( '/' ) ); ?>;
-                    }, 4000);
-                } else {
-                    confirmBtn.disabled    = false;
-                    confirmBtn.textContent = 'Delete Account';
-                    errorMsg.textContent   = json.data?.message || 'Something went wrong. Please try again.';
-                    errorMsg.hidden        = false;
-                }
-            })
-            .catch(function () {
-                confirmBtn.disabled    = false;
-                confirmBtn.textContent = 'Delete Account';
-                errorMsg.textContent   = 'Request failed. Please try again.';
-                errorMsg.hidden        = false;
+        }
+        if (act === 'plan-cancel-go' || act === 'plan-resume') {
+            post('statsight_acct_plan', { op: act === 'plan-resume' ? 'resume' : 'cancel' }).then(j => {
+                closeModal();
+                if (!j.success) { toast(j.data?.message || 'Couldn’t update your plan.'); return; }
+                D.billing = j.data.billing; toast(act === 'plan-resume' ? 'Your plan will renew as normal' : 'Your plan won’t renew'); render();
             });
-    });
-
-    // ── Public watchlist toggle ───────────────────────────────────────────────
-    (function () {
-        const toggle = document.getElementById('watchlist-public-toggle');
-        const status = document.getElementById('public-watchlist-status');
-        const label  = toggle?.closest('.acct-toggle')?.querySelector('.acct-toggle__label');
-        if (!toggle) return;
-
-        toggle.addEventListener('change', function () {
-            const isPublic = toggle.checked;
-            if (label) label.textContent = isPublic ? 'Your watchlist is public' : 'Your watchlist is private';
-            status.textContent = '';
-            status.className   = 'acct-save-status';
-
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_set_public_watchlist', nonce, public: isPublic ? 1 : 0 }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (json.success) {
-                        status.textContent = 'Saved.';
-                        status.classList.add('acct-save-status--ok');
-                    } else {
-                        toggle.checked     = !isPublic;
-                        status.textContent = 'Failed to save.';
-                        status.classList.add('acct-save-status--err');
-                    }
-                })
-                .catch(function () {
-                    toggle.checked     = !isPublic;
-                    status.textContent = 'Network error.';
-                    status.classList.add('acct-save-status--err');
-                });
-        });
-    }());
-
-    // ── Pick record public toggle ─────────────────────────────────────────────
-    (function () {
-        const toggle = document.getElementById('record-public-toggle');
-        const status = document.getElementById('record-public-status');
-        const label  = toggle?.closest('.acct-toggle')?.querySelector('.acct-toggle__label');
-        if (!toggle) return;
-
-        toggle.addEventListener('change', function () {
-            const isPublic = toggle.checked;
-            if (label) label.textContent = isPublic ? 'Your record is public' : 'Your record is private';
-            status.textContent = '';
-            status.className   = 'acct-save-status';
-
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_set_record_public', nonce, public: isPublic ? 1 : 0 }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (json.success) {
-                        status.textContent = 'Saved.';
-                        status.classList.add('acct-save-status--ok');
-                    } else {
-                        toggle.checked     = !isPublic;
-                        if (label) label.textContent = !isPublic ? 'Your record is public' : 'Your record is private';
-                        status.textContent = 'Failed to save.';
-                        status.classList.add('acct-save-status--err');
-                    }
-                })
-                .catch(function () {
-                    toggle.checked     = !isPublic;
-                    if (label) label.textContent = !isPublic ? 'Your record is public' : 'Your record is private';
-                    status.textContent = 'Network error.';
-                    status.classList.add('acct-save-status--err');
-                });
-        });
-    }());
-
-    // ── Collections public toggle ─────────────────────────────────────────────
-    (function () {
-        const toggle = document.getElementById('collections-public-toggle');
-        const status = document.getElementById('collections-public-status');
-        const label  = toggle?.closest('.acct-toggle')?.querySelector('.acct-toggle__label');
-        if (!toggle) return;
-
-        toggle.addEventListener('change', function () {
-            const isPublic = toggle.checked;
-            if (label) label.textContent = isPublic ? 'Your collections are public' : 'Your collections are private';
-            status.textContent = '';
-            status.className   = 'acct-save-status';
-
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_set_collections_public', nonce, public: isPublic ? 1 : 0 }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (json.success) {
-                        status.textContent = 'Saved.';
-                        status.classList.add('acct-save-status--ok');
-                    } else {
-                        toggle.checked     = !isPublic;
-                        if (label) label.textContent = !isPublic ? 'Your collections are public' : 'Your collections are private';
-                        status.textContent = 'Failed to save.';
-                        status.classList.add('acct-save-status--err');
-                    }
-                })
-                .catch(function () {
-                    toggle.checked     = !isPublic;
-                    if (label) label.textContent = !isPublic ? 'Your collections are public' : 'Your collections are private';
-                    status.textContent = 'Network error.';
-                    status.classList.add('acct-save-status--err');
-                });
-        });
-    }());
-
-    // ── Prop Alerts ───────────────────────────────────────────────────────────
-    (function () {
-        const container = document.getElementById('prop-alerts-list');
-        if (!container) return;
-
-        function escHtml(str) {
-            return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+            return;
         }
-
-        function formatOdds(n) {
-            n = parseInt(n, 10);
-            return n > 0 ? '+' + n : String(n);
+        if (act === 'push') return togglePush();
+        if (act === 'rule-add') { S.rules.push({ id: String(Date.now()), type: 'ev_threshold', threshold: 5, sport: 'all', outcome: 'any', channel: 'push' }); render(); saveRules(); return; }
+        if (act === 'rule-del') { S.rules.splice(+b.closest('.acx-rule').dataset.i, 1); render(); saveRules(); return; }
+        if (act === 'rule-step') {
+            const r = S.rules[+b.closest('.acx-rule').dataset.i], t = RULE_TYPES[r.type];
+            const cur = r.threshold != null && r.threshold >= t.min && r.threshold <= t.max ? r.threshold : t.def;
+            r.threshold = Math.round(Math.min(t.max, Math.max(t.min, cur + t.step * +b.dataset.d)) * 10) / 10;
+            render(); saveRules(); return;
         }
-
-        function loadAlerts() {
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_prop_alert_get', nonce }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (!json.success || !json.data.length) {
-                        container.innerHTML = '<p class="acct-muted">No active prop alerts.</p>';
-                        return;
-                    }
-                    const rows = json.data.map(function (a) {
-                        const dir   = a.direction === 'under' ? 'Under' : 'Over';
-                        const label = a.market_label || a.market_key;
-                        return `<tr>
-                            <td>${escHtml(a.player)}</td>
-                            <td>${escHtml(label)}</td>
-                            <td>${escHtml(a.line)} ${escHtml(dir)}</td>
-                            <td>${escHtml(formatOdds(a.target_odds))}</td>
-                            <td>${escHtml(a.matchup)}</td>
-                            <td>
-                                <button class="prop-alert-remove-btn" data-id="${escHtml(a.id)}" aria-label="Remove alert">
-                                    &times;
-                                </button>
-                            </td>
-                        </tr>`;
-                    }).join('');
-                    container.innerHTML = `
-                        <table class="prop-alerts-table">
-                            <thead>
-                                <tr>
-                                    <th>Player</th>
-                                    <th>Market</th>
-                                    <th>Line</th>
-                                    <th>Target</th>
-                                    <th>Matchup</th>
-                                    <th></th>
-                                </tr>
-                            </thead>
-                            <tbody>${rows}</tbody>
-                        </table>`;
-                })
-                .catch(function () {
-                    container.innerHTML = '<p class="acct-muted">Failed to load alerts.</p>';
-                });
+        if (act === 'alert-del') {
+            const id = +b.dataset.id;
+            S.alerts = S.alerts.filter(a => a.id !== id); render();
+            post('statsight_prop_alert_delete', { id }).then(j => { if (!j.success) toast('Couldn’t delete the alert.'); });
+            return;
         }
-
-        container.addEventListener('click', function (e) {
-            const btn = e.target.closest('.prop-alert-remove-btn');
-            if (!btn) return;
-            const id = btn.dataset.id;
-            btn.disabled = true;
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_prop_alert_delete', nonce, id }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (json.success) {
-                        btn.closest('tr').remove();
-                        const tbody = container.querySelector('tbody');
-                        if (tbody && !tbody.children.length) {
-                            container.innerHTML = '<p class="acct-muted">No active prop alerts.</p>';
-                        }
-                    } else {
-                        btn.disabled = false;
-                    }
-                })
-                .catch(function () { btn.disabled = false; });
-        });
-
-        loadAlerts();
-    }());
-
-    // ── Following list ────────────────────────────────────────────────────────
-    (function () {
-        const container   = document.getElementById('acct-following-list');
-        const footer      = document.getElementById('acct-following-footer');
-        const profileBase = <?php echo wp_json_encode( home_url( '/community/user/' ) ); ?>;
-        const communityUrl = <?php echo wp_json_encode( home_url( '/community/' ) ); ?>;
-        const VISIBLE     = 3;
-        if (!container) return;
-
-        let allUsers    = [];
-        let filtered    = [];
-        let showingAll  = false;
-        let searchInput = null;
-
-        function escHtml(str) {
-            return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        if (act === 'book') { const bk = D.books[+b.dataset.g].books[+b.dataset.b]; bk.on = !bk.on; render(); saveBooks(); return; }
+        if (act === 'books-preset') {
+            const v = b.dataset.v;
+            D.books.forEach(g => g.books.forEach(bk => { bk.on = v === 'all' ? true : v === 'none' ? false : g.key === v; }));
+            render(); saveBooks(); return;
         }
-
-        function renderRows(users) {
-            container.querySelectorAll('.acct-following-row').forEach(r => r.remove());
-            const visible = showingAll ? users : users.slice(0, VISIBLE);
-            visible.forEach(function (u) {
-                const row = document.createElement('div');
-                row.className = 'acct-following-row';
-                row.dataset.userId = u.user_id;
-                row.innerHTML = `
-                    <a href="${escHtml(profileBase + u.user_id + '/')}" class="acct-following-row__name">${escHtml(u.display_name)}</a>
-                    <button class="acct-btn acct-btn--ghost acct-btn--sm acct-unfollow-btn" data-user-id="${escHtml(u.user_id)}">Unfollow</button>`;
-                container.appendChild(row);
+        if (act === 'priv') {
+            const k = b.dataset.v, row = PRIV.find(p => p[0] === k), on = !D.privacy[k];
+            D.privacy[k] = on; render();
+            fetch(AJAX + '?' + new URLSearchParams({ action: row[3], nonce: NONCE, public: on ? 1 : 0 }), { method: 'POST', credentials: 'same-origin' })
+                .then(r => r.json()).then(j => { if (!j.success) { D.privacy[k] = !on; render(); toast('Couldn’t update that setting.'); } else toast(`${row[1]} ${on ? 'on' : 'off'}`); });
+            return;
+        }
+        if (act === 'unfollow') {
+            const id = +b.dataset.id;
+            S.following = S.following.filter(u => +u.user_id !== id); render();
+            fetch(AJAX + '?' + new URLSearchParams({ action: 'statsight_follow', nonce: NONCE, user_id: id, action_type: 'unfollow' }), { method: 'POST', credentials: 'same-origin' });
+            return;
+        }
+        if (act === 'pw') {
+            modal(`<h3>Change password</h3><form id="acx-pw" class="acx-form">
+                <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
+                <label>New password<input type="password" name="new" autocomplete="new-password" minlength="8" required><small>At least 8 characters.</small></label>
+                <label>Confirm new password<input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+                <label class="acx-show"><input type="checkbox" data-act="pw-show"> Show passwords</label>
+                <span class="acx-err" id="acx-pw-err"></span>
+                <div class="acx-dialog__btns"><button type="button" class="acx-btn" data-act="modal-close">Cancel</button><button type="submit" class="acx-btn acx-btn--primary">Change password</button></div></form>`);
+            return;
+        }
+        if (act === 'pw-show') { document.querySelectorAll('#acx-pw input[name]').forEach(i => { i.type = b.checked ? 'text' : 'password'; }); return; }
+        if (act === 'delete') {
+            modal(`<h3>Delete your account?</h3><p>Your account will be deleted in 30 days. Until then your data is kept, and the email we send you has a link to undo this.${PLAN !== 'free' && D.billing.source === 'subscription' ? ' Your plan stops renewing right away.' : ''} You’ll be signed out.</p>
+                <label class="acx-form">Type <b>DELETE</b> to confirm<input id="acx-del-input" autocomplete="off" spellcheck="false" placeholder="DELETE"></label>
+                <span class="acx-err" id="acx-del-err"></span>
+                <div class="acx-dialog__btns"><button type="button" class="acx-btn" data-act="modal-close">Cancel</button><button type="button" class="acx-btn acx-btn--danger-solid" id="acx-del-go" data-act="delete-go" disabled>Delete account</button></div>`);
+            return;
+        }
+        if (act === 'delete-go') {
+            b.disabled = true;
+            fetch(AJAX + '?' + new URLSearchParams({ action: 'statsight_delete_account', nonce: NONCE }), { method: 'POST', credentials: 'same-origin' }).then(r => r.json()).then(j => {
+                if (!j.success) { $('acx-del-err').textContent = j.data?.message || 'Couldn’t schedule the deletion.'; b.disabled = false; return; }
+                $('acx-modal').querySelector('.acx-dialog').innerHTML = `<h3>Deletion scheduled</h3><p>Your account will be deleted on <b>${esc(j.data?.deletion_date || 'in 30 days')}</b>. Check your email for a link to reactivate it. You’ve been signed out.</p>
+                    <div class="acx-dialog__btns"><a class="acx-btn acx-btn--primary" href="${esc(<?php echo wp_json_encode( home_url( '/' ) ); ?>)}">Go to xstatiq</a></div>`;
             });
         }
+    });
 
-        function renderFooter(users) {
-            footer.hidden = false;
-            footer.innerHTML = '';
-
-            if (users.length === 0 && searchInput?.value.trim()) {
-                return;
-            }
-
-            const extra = users.length - VISIBLE;
-
-            if (users.length > VISIBLE) {
-                const toggle = document.createElement('button');
-                toggle.className   = 'acct-following-toggle';
-                toggle.textContent = showingAll ? 'Show less' : `Show all ${users.length}`;
-                toggle.addEventListener('click', function () {
-                    showingAll = !showingAll;
-                    renderRows(filtered);
-                    renderFooter(filtered);
-                });
-                footer.appendChild(toggle);
-            }
-        }
-
-        function applyFilter(q) {
-            filtered   = q
-                ? allUsers.filter(u => u.display_name.toLowerCase().includes(q.toLowerCase()))
-                : allUsers;
-            showingAll = !!q; // show all results when searching
-            renderRows(filtered);
-            renderFooter(filtered);
-        }
-
-        function renderAll(users) {
-            container.innerHTML = '';
-            footer.hidden       = false;
-            footer.innerHTML    = '';
-
-            if (!users.length) {
-                container.innerHTML = `<p class="acct-muted">You&rsquo;re not following anyone yet. <a href="${escHtml(communityUrl)}">Discover users &rarr;</a></p>`;
-                return;
-            }
-
-            // Search input — only show if more than VISIBLE users.
-            if (users.length > VISIBLE) {
-                const wrap  = document.createElement('div');
-                wrap.className = 'acct-following-search';
-                searchInput = document.createElement('input');
-                searchInput.type        = 'search';
-                searchInput.placeholder = 'Search following…';
-                searchInput.className   = 'acct-following-search__input';
-                searchInput.autocomplete = 'off';
-                searchInput.addEventListener('input', function () {
-                    applyFilter(searchInput.value.trim());
-                });
-                wrap.appendChild(searchInput);
-                container.appendChild(wrap);
-            }
-
-            filtered = users;
-            renderRows(users);
-            renderFooter(users);
-        }
-
-        fetch(ajaxUrl, {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body:    new URLSearchParams({ action: 'statsight_get_following', nonce }),
-        })
-            .then(r => r.json())
-            .then(function (json) {
-                if (!json.success) {
-                    container.innerHTML = '<p class="acct-muted">Failed to load.</p>';
-                    return;
-                }
-                allUsers = json.data;
-                renderAll(allUsers);
-            })
-            .catch(function () {
-                container.innerHTML = '<p class="acct-muted">Failed to load.</p>';
-            });
-
-        container.addEventListener('click', function (e) {
-            const btn = e.target.closest('.acct-unfollow-btn');
-            if (!btn) return;
-            const userId = btn.dataset.userId;
-            btn.disabled = true;
-            fetch(ajaxUrl, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body:    new URLSearchParams({ action: 'statsight_follow', nonce, user_id: userId, action_type: 'unfollow' }),
-            })
-                .then(r => r.json())
-                .then(function (json) {
-                    if (json.success) {
-                        allUsers  = allUsers.filter(u => String(u.user_id) !== String(userId));
-                        filtered  = filtered.filter(u => String(u.user_id) !== String(userId));
-                        if (!allUsers.length) {
-                            renderAll([]);
-                        } else {
-                            renderRows(filtered);
-                            renderFooter(filtered);
-                        }
-                    } else {
-                        btn.disabled = false;
-                    }
-                })
-                .catch(function () { btn.disabled = false; });
-        });
-    }());
+    render(); load();
 }());
 </script>
