@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.80
+Version: 9.81
 Text Domain: statsight
 */
 
@@ -10803,7 +10803,7 @@ tr.is-deep-linked td { background: rgba(76, 141, 255, 0.14) !important; transiti
 .props-mode.is-on { background: #232833; color: #e8eaed; }
 .props-mode .arb-count, .props-mode span { margin-left: 6px; }
 .props-aggregator .panel-view-toggle, .props-aggregator .panel-context { display: none; }
-.league-panel:not([data-view]) .panel-toolbar, .league-panel[data-view="games"] .panel-toolbar, .league-panel[data-view="arb"] .panel-toolbar, .league-panel[data-view="market"] .panel-toolbar { display: none; }  /* Arbitrage has its own search */
+.league-panel:not([data-view]) .panel-toolbar, .league-panel[data-view="games"] .panel-toolbar, .league-panel[data-view="arb"] .panel-toolbar, .league-panel[data-view="market"] .panel-toolbar, .league-panel[data-view="futures"] .panel-toolbar { display: none; }  /* Arbitrage has its own search */
 .league-panel[data-view]:not([data-view="games"]) .game-detail { display: none; }   /* the open game belongs to By Game only */
 
 /* game strip */
@@ -12747,4 +12747,43 @@ html { scroll-behavior: smooth; }
     .mvx-s3, .mvx-s4 { position: static; }
     .mvx-s2 { box-shadow: 1px 0 0 #1f232b; }
     .mvx-legend .mvx-spacer, .mvx-legend > span:last-child { display: none; }
+}
+
+/* =========================================================
+   Props → Futures (page-props.php, .ftx — shares .mvx table styles)
+   ========================================================= */
+.ftx-table td { height: 50px; }
+.ftx-table .mvx-cell > a, .ftx-table .mvx-cell > span { height: 50px; }
+.ftx-s { position: sticky; z-index: 1; background: #0d1015; box-sizing: border-box; }
+.ftx-table th.ftx-s { z-index: 2; background: #12151b; }
+.ftx-s1 { left: 0; width: 250px; min-width: 250px; max-width: 250px; padding: 0 12px 0 16px !important; text-align: left !important; }
+.ftx-s2 { left: 250px; width: 120px; min-width: 120px; padding: 0 8px !important; text-align: left !important; }
+.ftx-s3 { left: 370px; width: 116px; min-width: 116px; padding: 0 8px !important; text-align: left !important; }
+.ftx-s4 { left: 486px; width: 64px; min-width: 64px; padding: 0 8px !important; text-align: right !important; font-size: 13px; font-weight: 600; }
+.ftx-s5 { left: 550px; width: 84px; min-width: 84px; padding: 0 12px 0 8px !important; text-align: right !important; box-shadow: 1px 0 0 #1f232b; font-size: 12px; white-space: nowrap; }
+.ftx-s4.is-pos, .ftx-s5 .is-pos { color: #4ade80; }
+.ftx-s4.is-neg { color: #6b717c; }
+.ftx-s4.is-na { color: #3a3f49; }
+.ftx-s5 .is-neg { color: #f87171; }
+.ftx-flat { color: #5b606a; }
+.ftx-team { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ftx-rank { width: 14px; flex: none; text-align: right; font-size: 11px; color: #5b606a; }
+.ftx-logo { width: 22px; height: 22px; flex: none; background: center / contain no-repeat; }
+.ftx-team b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ftx-s2 b { display: block; font-size: 13px; font-weight: 700; }
+.ftx-bar { position: relative; display: block; height: 3px; margin-top: 5px; border-radius: 2px; background: #1f232b; }
+.ftx-bar em { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #4c8dff; }
+.ftx-s3 b { display: block; font-weight: 700; }
+.ftx-s3 small { display: block; font-size: 11px; color: #8b9099; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ftx-off { color: #f5b83d; margin-left: 2px; }
+.mvx-cell.is-tie b { color: #4ade80; font-weight: 700; }
+.mvx-cell.is-excl b { color: #5b606a; }
+.ftx-long { display: block; width: 100%; padding: 12px 16px; border: 0; border-top: 1px solid #1f232b; background: none; font: inherit; font-size: 13px; font-weight: 600; color: #4c8dff; text-align: left; cursor: pointer; }
+.ftx-long:hover { color: #7aaaff; }
+.ftx-note { margin: 0; font-size: 12px; line-height: 1.6; color: #6b717c; }
+@media (max-width: 719px) {
+    .ftx-s1 { width: 160px; min-width: 160px; max-width: 160px; padding: 0 8px 0 12px !important; box-shadow: 1px 0 0 #1f232b; }
+    .ftx-s2, .ftx-s3, .ftx-s4, .ftx-s5 { position: static; }
+    .ftx-s5 { box-shadow: none; }
+    .ftx-rank { display: none; }
 }

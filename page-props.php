@@ -2540,80 +2540,141 @@ function fmtGameWhen(eventId, iso) {
      * Stake split: overStake  = totalStake × (underImpl / combined)
      *              underStake = totalStake × (overImpl  / combined)
      */
+    // ── Futures ───────────────────────────────────────────────────────────
+    // Favorites first with each team's fair chance (no-vig, normalized), best price, EV and 7-day change pinned on the
+    // left; longshots under 0.5% collapse; offshore books can be left out of the best price.
+    const FT_OFFSHORE = new Set(['bovada', 'betonlineag', 'mybookieag', 'betus', 'lowvig', 'betanysports']);
+    const FT_TITLES = {
+        americanfootball_nfl: 'Super Bowl winner', basketball_nba: 'NBA champion', baseball_mlb: 'World Series winner',
+        icehockey_nhl: 'Stanley Cup winner', americanfootball_ncaaf: 'National champion', basketball_ncaab: 'National champion', soccer_epl: 'Premier League winner',
+    };
+    const FT_PREFS_KEY = 'xs_ft_prefs';
+    const FT = {
+        prefs: (function () {
+            const d = { us: false, sort: 'fav' };
+            try { return Object.assign(d, JSON.parse(localStorage.getItem(FT_PREFS_KEY) || '{}')); } catch (e) { return d; }
+        })(),
+        data: {}, st: {},
+    };
+    const ftSavePrefs = () => { try { localStorage.setItem(FT_PREFS_KEY, JSON.stringify(FT.prefs)); } catch (e) { /* private mode */ } };
+    const ftSt = s => FT.st[s] || (FT.st[s] = { q: '', showLong: false });
+    const ftIp = o => o < 0 ? -o / (-o + 100) : 100 / (o + 100);
+    const ftAm = o => (o > 0 ? '+' : '') + o;
+    const ftShort = o => o >= 10000 ? '+' + (o / 1000).toFixed(o % 1000 ? 1 : 0).replace(/\.0$/, '') + 'K' : ftAm(o);
+    const ftPct = f => f == null ? '—' : f >= .1 ? (f * 100).toFixed(0) + '%' : f >= .01 ? (f * 100).toFixed(1) + '%' : f >= .001 ? (f * 100).toFixed(2) + '%' : '<0.1%';
+    const ftAttr = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
     function renderFuturesView(panel, sportKey) {
         const container = panel.querySelector('.panel-futures-view');
         if (!container) return;
-
-        if (container.dataset.loaded === sportKey) return;
-
-        container.innerHTML = '<div class="empty-state empty-state--loading"><p class="empty-state__title">Loading futures&hellip;</p></div>';
-
-        const params = new URLSearchParams({
-            action: 'statsight_get_futures',
-            nonce:  statsightAjax.nonce,
-            sport:  sportKey,
+        ftBind(container, panel, sportKey);
+        if (FT.data[sportKey]) { ftDraw(panel, sportKey); return; }
+        container.innerHTML = '<div class="ftx"><div class="mvx-empty">Loading futures…</div></div>';
+        const params = new URLSearchParams({ action: 'statsight_get_futures', nonce: statsightAjax.nonce, sport: sportKey });
+        fetch(`${statsightAjax.url}?${params}`).then(r => r.json()).then(function (json) {
+            if (!json.success) throw new Error(json.data?.message || 'Request failed');
+            FT.data[sportKey] = json.data;
+            ftDraw(panel, sportKey);
+        }).catch(function (err) {
+            container.innerHTML = `<div class="ftx"><div class="mvx-empty">Couldn’t load futures (${escHtml(err.message)}). Please try again.</div></div>`;
         });
-
-        fetch(`${statsightAjax.url}?${params}`)
-            .then(r => r.json())
-            .then(function (json) {
-                if (!json.success) throw new Error(json.data?.message || 'Request failed');
-                buildFuturesTable(container, json.data);
-                container.dataset.loaded = sportKey;
-            })
-            .catch(function (err) {
-                container.innerHTML = `<p class="futures-empty__title" style="padding:1rem">Failed to load futures: ${escHtml(err.message)}</p>`;
-            });
     }
 
-    function buildFuturesTable(container, data) {
-        const books    = data.books    || [];
-        const outcomes = data.outcomes || [];
-
-        if (data.unavailable || !outcomes.length) {
-            container.innerHTML = `
-                <div class="futures-empty">
-                    <p class="futures-empty__title">No futures available</p>
-                    <p class="futures-empty__sub">Futures odds for this sport are not currently available.</p>
-                </div>`;
+    function ftDraw(panel, sportKey) {
+        const container = panel.querySelector('.panel-futures-view');
+        const data = FT.data[sportKey] || {}, st = ftSt(sportKey);
+        const title = FT_TITLES[sportKey] || data.title || 'Futures';
+        if (data.unavailable || !(data.outcomes || []).length) {
+            container.innerHTML = `<div class="ftx"><div class="mvx-title"><h2>Futures</h2></div><div class="mvx-empty">No futures for this sport right now.</div></div>`;
             return;
         }
-
-        const activeBooks   = statsightAjax.activeBooks;
-        const filteredBooks = activeBooks ? books.filter(bk => activeBooks.includes(bk)) : books;
-        const displayBooks  = filteredBooks.length > 0 ? filteredBooks : books;
-
-        const bookHeaders = displayBooks.map(bk => `<th class="futures-col-book">${escHtml(fmtBook(bk))}</th>`).join('');
-
-        const rows = outcomes.map(function (outcome) {
-            const bestScore = Math.max(...displayBooks.map(bk => oddsScore(outcome.odds[bk] ?? null)));
-            const cells = displayBooks.map(function (bk) {
-                const odds = outcome.odds[bk] ?? null;
-                if (odds == null) return '<td class="futures-col-odds odds-cell odds-na">—</td>';
-                const fmt  = odds > 0 ? `+${odds}` : `${odds}`;
-                const best = oddsScore(odds) === bestScore;
-                return `<td class="futures-col-odds odds-cell${best ? ' odds-best' : ''}"><span class="${best ? 'odds-badge--best' : ''}">${escHtml(fmt)}</span></td>`;
+        const a = document.activeElement, keep = a && a.classList.contains('ftx-search') && panel.contains(a) ? [a.selectionStart, a.selectionEnd] : null;
+        let books = data.books || [];
+        const active = statsightAjax.activeBooks;
+        if (active) { const f = books.filter(bk => active.includes(bk)); if (f.length) books = f; }
+        const q = st.q.trim().toLowerCase();
+        let rows = data.outcomes.map(o => {
+            const elig = books.filter(bk => o.odds[bk] != null && !(FT.prefs.us && FT_OFFSHORE.has(bk)));
+            const bestO = elig.length ? Math.max(...elig.map(bk => o.odds[bk])) : null;
+            const bestBks = bestO == null ? [] : elig.filter(bk => o.odds[bk] === bestO);
+            const ev = bestO != null && o.fair != null ? (o.fair / ftIp(bestO) - 1) * 100 : null;
+            return { o, bestO, bestBks, ev };
+        }).filter(x => !q || x.o.name.toLowerCase().includes(q));
+        const sort = FT.prefs.sort;
+        rows.sort(sort === 'ev' ? (a, b) => (b.ev ?? -999) - (a.ev ?? -999)
+            : sort === 'move' ? (a, b) => Math.abs(b.o.move7 ?? 0) - Math.abs(a.o.move7 ?? 0)
+            : (a, b) => (b.o.fair ?? 0) - (a.o.fair ?? 0));
+        const isLong = x => (x.o.fair ?? 0) < .005;
+        const collapsible = !q && sort === 'fav';
+        const longN = collapsible ? rows.filter(isLong).length : 0;
+        const shown = collapsible && !st.showLong ? rows.filter(x => !isLong(x)) : rows;
+        const maxFair = Math.max(...data.outcomes.map(o => o.fair || 0), .01);
+        const hasMove = data.outcomes.some(o => o.move7 != null);
+        const mins = data.fetched_at ? Math.max(0, Math.round((Date.now() / 1000 - data.fetched_at) / 60)) : null;
+        const bookName = bk => fmtBook(bk);
+        const head = `<tr><th class="ftx-s ftx-s1">Team</th><th class="ftx-s ftx-s2" title="No-vig market probability, normalized to 100%">Fair chance</th>
+            <th class="ftx-s ftx-s3">Best</th><th class="ftx-s ftx-s4" title="Best price vs. fair chance">EV</th>
+            <th class="ftx-s ftx-s5" title="${hasMove ? 'Fair-chance change, last 7 days' : 'Builds up from daily snapshots — shows once a week of history exists'}">7D</th>
+            ${books.map(bk => `<th class="mvx-book" title="${ftAttr(bookName(bk))}${FT_OFFSHORE.has(bk) ? ' · offshore' : ''}">${escHtml(bookName(bk))}${FT_OFFSHORE.has(bk) ? '<span class="ftx-off">•</span>' : ''}</th>`).join('')}</tr>`;
+        const body = shown.map((x, i) => {
+            const o = x.o, mv = o.move7;
+            const mvHtml = mv == null || Math.abs(mv) < .05 ? '<span class="ftx-flat">—</span>' : mv > 0 ? `<span class="is-pos">▲ ${mv.toFixed(1)} pt</span>` : `<span class="is-neg">▼ ${Math.abs(mv).toFixed(1)} pt</span>`;
+            const cells = books.map(bk => {
+                const v = o.odds[bk];
+                if (v == null) return `<td class="mvx-cell is-na">—</td>`;
+                const excl = FT.prefs.us && FT_OFFSHORE.has(bk);
+                const best = !excl && x.bestBks.includes(bk), solo = best && x.bestBks.length === 1;
+                const url = ARB_BOOK_URLS[bk];
+                const inner = `<b>${ftShort(v)}</b>`;
+                return `<td class="mvx-cell${solo ? ' is-best' : best ? ' is-tie' : ''}${excl ? ' is-excl' : ''}" title="${ftAttr(bookName(bk) + ' ' + ftAm(v) + ' (' + ftPct(ftIp(v)) + ' implied)')}">${url ? `<a href="${ftAttr(url)}" target="_blank" rel="noopener">${inner}</a>` : `<span>${inner}</span>`}</td>`;
             }).join('');
-            return `<tr><td class="futures-col-outcome">${escHtml(outcome.name)}</td>${cells}</tr>`;
+            const bestBook = x.bestBks.length > 2 ? x.bestBks.length + ' books' : x.bestBks.map(bookName).join(', ');
+            return `<tr><td class="ftx-s ftx-s1"><div class="ftx-team"><span class="ftx-rank mvx-mono">${sort === 'fav' && !q ? i + 1 : ''}</span>
+                    <span class="ftx-logo"${o.logo ? ` style="background-image:url('${ftAttr(o.logo)}')"` : ''}></span><b>${escHtml(o.name)}</b></div></td>
+                <td class="ftx-s ftx-s2"><b class="mvx-mono">${ftPct(o.fair)}</b><i class="ftx-bar"><em style="width:${Math.max(2, (o.fair || 0) / maxFair * 100).toFixed(0)}%"></em></i></td>
+                <td class="ftx-s ftx-s3">${x.bestO != null ? `<b class="mvx-mono mvx-best" title="${ftAttr(ftAm(x.bestO))}">${ftShort(x.bestO)}</b><small>${escHtml(bestBook)}</small>` : '<b class="mvx-mono mvx-dim">—</b>'}</td>
+                <td class="ftx-s ftx-s4 mvx-mono ${x.ev == null ? 'is-na' : Math.round(x.ev) > 0 ? 'is-pos' : 'is-neg'}">${x.ev == null ? '–' : (Math.round(x.ev) > 0 ? '+' : Math.round(x.ev) < 0 ? '−' : '') + Math.abs(Math.round(x.ev)) + '%'}</td>
+                <td class="ftx-s ftx-s5 mvx-mono">${mvHtml}</td>${cells}</tr>`;
         }).join('');
+        const seg = (cur, act, opts) => `<div class="mvx-seg">${opts.map(([v, l]) => `<button type="button" class="${v === cur ? 'is-on' : ''}" data-ft="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+        container.innerHTML = `<div class="ftx mvx">
+            <div class="mvx-title"><h2>${escHtml(title)}</h2><span>${data.outcomes.length} teams · ${books.length} books${mins != null ? ` · updated ${mins < 1 ? 'just now' : mins + ' min ago'}` : ''}</span></div>
+            <div class="mvx-controls">
+                <input type="search" class="mvx-search ftx-search" placeholder="Search team" value="${ftAttr(st.q)}" aria-label="Search team">
+                <button type="button" class="mvx-exact${FT.prefs.us ? ' is-on' : ''}" data-ft="us" role="checkbox" aria-checked="${FT.prefs.us}" title="Ignore offshore books when picking the best price"><span class="mvx-box">${FT.prefs.us ? '✓' : ''}</span>Licensed US books only</button>
+                <span class="mvx-spacer"></span><span class="mvx-sortlbl">Sort</span>${seg(sort, 'sort', [['fav', 'Favorites'], ['ev', 'Best EV'], ['move', 'Biggest movers']])}
+            </div>
+            <div class="mvx-tablewrap">${shown.length ? `<div class="mvx-scroll"><table class="mvx-table ftx-table"><thead>${head}</thead><tbody>${body}</tbody></table></div><span class="mvx-fade" aria-hidden="true"></span>` : '<div class="mvx-empty">No teams match your search.</div>'}
+                ${longN ? `<button type="button" class="ftx-long" data-ft="long">${st.showLong ? 'Hide longshots' : `Show ${longN} longshot${longN === 1 ? '' : 's'} (under 0.5% fair chance) ↓`}</button>` : ''}</div>
+            <p class="ftx-note">Fair chance = each book’s prices with its margin removed, averaged across books and normalized so every team adds to 100%. Large odds are shortened (+100K = +100000); hover for the full price. <span class="ftx-off">•</span> offshore book.</p>
+        </div>`;
+        if (keep) { const s = container.querySelector('.ftx-search'); s.focus(); s.setSelectionRange(keep[0], keep[1]); }
+        const sc = container.querySelector('.mvx-scroll');
+        if (sc) {
+            const fade = container.querySelector('.mvx-fade');
+            const upd = () => fade.classList.toggle('is-hidden', sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 2);
+            sc.addEventListener('scroll', upd, { passive: true }); upd();
+        }
+    }
 
-        const titleHtml = data.title
-            ? `<h3 class="futures-view__title">${escHtml(data.title)}</h3>`
-            : '';
-
-        container.innerHTML = `
-            ${titleHtml}
-            <div class="futures-view__table-wrap">
-                <table class="props-table futures-view__table">
-                    <thead>
-                        <tr>
-                            <th class="futures-col-outcome">Team / Outcome</th>
-                            ${bookHeaders}
-                        </tr>
-                    </thead>
-                    <tbody>${rows}</tbody>
-                </table>
-            </div>`;
+    function ftBind(container, panel, sportKey) {
+        if (container.dataset.ftBound) return;
+        container.dataset.ftBound = '1';
+        let qT = null;
+        container.addEventListener('input', function (e) {
+            if (!e.target.classList.contains('ftx-search')) return;
+            ftSt(sportKey).q = e.target.value;
+            clearTimeout(qT); qT = setTimeout(() => ftDraw(panel, sportKey), 120);
+        });
+        container.addEventListener('click', function (e) {
+            const b = e.target.closest('[data-ft]');
+            if (!b) return;
+            const act = b.dataset.ft;
+            if (act === 'us') { FT.prefs.us = !FT.prefs.us; ftSavePrefs(); }
+            else if (act === 'sort') { FT.prefs.sort = b.dataset.v; ftSavePrefs(); }
+            else if (act === 'long') { ftSt(sportKey).showLong = !ftSt(sportKey).showLong; }
+            ftDraw(panel, sportKey);
+        });
     }
 
     // ── Arbitrage ──────────────────────────────────────────────────────────

@@ -5715,6 +5715,8 @@ function statsight_ajax_get_futures(): void {
         'baseball_mlb'          => 'baseball_mlb_world_series_winner',
         'icehockey_nhl'         => 'icehockey_nhl_championship_winner',
         'americanfootball_ncaaf'=> 'americanfootball_ncaaf_championship_winner',
+        'basketball_ncaab'      => 'basketball_ncaab_championship_winner',
+        'soccer_epl'            => 'soccer_epl_winner',
     ];
 
     $futures_sport = $futures_sport_map[ $sport ] ?? null;
@@ -5722,7 +5724,7 @@ function statsight_ajax_get_futures(): void {
         wp_send_json_success( [ 'books' => [], 'outcomes' => [], 'unavailable' => true ] );
     }
 
-    $cache_key = 'statsight_futures_' . $sport;
+    $cache_key = 'statsight_futures2_' . $sport;
     $cached    = get_transient( $cache_key );
     if ( $cached !== false ) {
         wp_send_json_success( $cached );
@@ -5737,8 +5739,14 @@ function statsight_ajax_get_futures(): void {
 
     $response = wp_remote_get( $url, [ 'timeout' => 15 ] );
 
-    if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) !== 200 ) {
+    if ( is_wp_error( $response ) ) {
         wp_send_json_error( [ 'message' => 'Failed to fetch futures from Odds API.' ], 502 );
+    }
+    if ( wp_remote_retrieve_response_code( $response ) !== 200 ) {
+        // An off-season or retired futures market: show "not available" rather than an error.
+        $none = [ 'books' => [], 'outcomes' => [], 'unavailable' => true ];
+        set_transient( $cache_key, $none, HOUR_IN_SECONDS );
+        wp_send_json_success( $none );
     }
 
     statsight_record_quota( $response );
@@ -5774,21 +5782,78 @@ function statsight_ajax_get_futures(): void {
         }
     }
 
-    // Sort outcomes: best (highest) odds at any book first.
-    uasort( $outcomes, function ( $a, $b ) {
-        $best_a = ! empty( $a['odds'] ) ? max( $a['odds'] ) : -9999;
-        $best_b = ! empty( $b['odds'] ) ? max( $b['odds'] ) : -9999;
-        return $best_b <=> $best_a;
-    } );
+    $outcomes = statsight_futures_enrich( $sport, $outcomes );
 
     $result = [
-        'title'    => $sport_title,
-        'books'    => array_keys( $books_set ),
-        'outcomes' => array_values( $outcomes ),
+        'title'      => $sport_title,
+        'books'      => array_keys( $books_set ),
+        'outcomes'   => array_values( $outcomes ),
+        'fetched_at' => time(),
     ];
 
     set_transient( $cache_key, $result, 10 * MINUTE_IN_SECONDS );
     wp_send_json_success( $result );
+}
+/**
+ * Futures outcomes with each team's fair chance (per-book de-vig, averaged, normalized to 100%), its change over the
+ * last 7 days (daily snapshots in option statsight_futures_hist_{sport}), and a logo. Sorted favorites first.
+ */
+function statsight_futures_enrich( string $sport, array $outcomes ): array {
+    $ip = fn( int $o ) => $o < 0 ? -$o / ( -$o + 100 ) : 100 / ( $o + 100 );
+    $n  = count( $outcomes );
+    // Per book: the sum of its implied probabilities (its overround), from books that price most of the field.
+    $by_book = [];
+    foreach ( $outcomes as $name => $o ) {
+        foreach ( $o['odds'] as $bk => $price ) {
+            if ( $price ) $by_book[ $bk ][ $name ] = $ip( (int) $price );
+        }
+    }
+    $fair_raw = [];
+    foreach ( $by_book as $bk => $probs ) {
+        if ( count( $probs ) < max( 2, 0.8 * $n ) ) continue;   // a partial board can't be de-vigged
+        $over = array_sum( $probs );
+        if ( $over <= 0 ) continue;
+        foreach ( $probs as $name => $p ) $fair_raw[ $name ][] = $p / $over;
+    }
+    // Teams missing from every full board fall back to their average implied probability.
+    foreach ( $outcomes as $name => $o ) {
+        if ( empty( $fair_raw[ $name ] ) && $o['odds'] ) {
+            $fair_raw[ $name ] = [ array_sum( array_map( fn( $p ) => $ip( (int) $p ), $o['odds'] ) ) / count( $o['odds'] ) ];
+        }
+    }
+    $fair = array_map( fn( $a ) => array_sum( $a ) / count( $a ), $fair_raw );
+    $tot  = array_sum( $fair ) ?: 1;
+    foreach ( $fair as $name => $f ) $fair[ $name ] = $f / $tot;
+
+    // Daily snapshot, and the change since the snapshot closest to 7 days ago (at least 6 days old).
+    $opt   = 'statsight_futures_hist_' . $sport;
+    $hist  = get_option( $opt, [] );
+    $today = gmdate( 'Y-m-d' );
+    if ( ! isset( $hist[ $today ] ) && $fair ) {
+        $hist[ $today ] = array_map( fn( $f ) => round( $f, 6 ), $fair );
+        ksort( $hist );
+        $hist = array_slice( $hist, -14, null, true );
+        update_option( $opt, $hist, false );
+    }
+    $base = null;
+    foreach ( $hist as $day => $snap ) {
+        $age = ( strtotime( $today ) - strtotime( $day ) ) / DAY_IN_SECONDS;
+        if ( $age >= 6 && $age <= 9 ) { $base = $snap; }
+    }
+
+    $path  = statsight_espn_sport_path( $sport );
+    $logos = $path ? statsight_local_logos( statsight_espn_team_logos( $path ) ) : [];
+    $norm  = [];
+    foreach ( $logos as $team => $url ) $norm[ statsight_normalise_team_name( $team ) ] = $url;
+
+    foreach ( $outcomes as $name => &$o ) {
+        $o['fair']  = isset( $fair[ $name ] ) ? round( $fair[ $name ], 6 ) : null;
+        $o['move7'] = ( $base && isset( $base[ $name ], $fair[ $name ] ) ) ? round( ( $fair[ $name ] - $base[ $name ] ) * 100, 2 ) : null;
+        $o['logo']  = $logos[ $name ] ?? ( $norm[ statsight_normalise_team_name( $name ) ] ?? '' );
+    }
+    unset( $o );
+    uasort( $outcomes, fn( $a, $b ) => ( $b['fair'] ?? 0 ) <=> ( $a['fair'] ?? 0 ) );
+    return $outcomes;
 }
 add_action( 'wp_ajax_statsight_get_futures',        'statsight_ajax_get_futures' );
 add_action( 'wp_ajax_nopriv_statsight_get_futures', 'statsight_ajax_get_futures' );
