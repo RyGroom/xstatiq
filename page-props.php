@@ -366,16 +366,20 @@ function fmtGameWhen(eventId, iso) {
 
 <!-- ── Compare Modal ──────────────────────────────────────────────────── -->
 <div id="compare-modal" class="odds-modal compare-modal" role="dialog" aria-modal="true" aria-labelledby="compare-modal-title" hidden>
-    <div class="odds-modal__backdrop"></div>
-    <div class="odds-modal__dialog compare-modal__dialog">
-        <div class="odds-modal__header">
-            <h2 class="odds-modal__title" id="compare-modal-title">Player Comparison</h2>
-            <button class="odds-modal__close" id="compare-modal-close" aria-label="Close">&times;</button>
+    <div class="odds-modal__backdrop cmpx__backdrop"></div>
+    <div class="cmpx" id="compare-dialog">
+        <div class="cmpx__head">
+            <h2 class="cmpx__title" id="compare-modal-title">Compare</h2>
+            <span class="cmpx__market" id="compare-market"></span>
+            <span class="cmpx__spacer"></span>
+            <div class="cmpx__seg" id="compare-side" role="group" aria-label="Side" hidden>
+                <button type="button" data-side="over" aria-pressed="true">Over</button>
+                <button type="button" data-side="under" aria-pressed="false">Under</button>
+            </div>
+            <button type="button" class="cmpx__close" id="compare-modal-close" aria-label="Close">&#x2715;</button>
         </div>
-        <div class="odds-modal__body compare-modal__body">
-            <div class="compare-modal__loading">Loading&hellip;</div>
-            <div class="compare-modal__content" hidden></div>
-        </div>
+        <div class="compare-modal__loading cmpx__loading">Loading&hellip;</div>
+        <div class="compare-modal__content cmpx__body" hidden></div>
     </div>
 </div>
 
@@ -6964,137 +6968,299 @@ function fmtGameWhen(eventId, iso) {
 
     compareGoBtn.addEventListener('click', openCompareModal);
 
+    const compareMarket = document.getElementById('compare-market');
+    const compareSideSeg = document.getElementById('compare-side');
+    // The open comparison: { m: [two player models], side: 'over'|'under', yn }
+    let cmpx = null;
+
+    const cmpAttr = s => escHtml(String(s ?? '')).replace(/"/g, '&quot;');
+    const cmpSg   = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1);
+    const cmpNum  = v => (v == null || isNaN(v)) ? '—' : (Math.round(v) === v ? String(v) : v.toFixed(1));
+    const cmpBase = mk => (mk || '').replace(/_alternate$/, '');
+
+    function closeCompareModal() {
+        compareModal.hidden = true;
+        document.body.classList.remove('odds-modal-open');
+        cmpx = null;
+    }
+
+    /** What we know about one side of the comparison before the stats arrive: line, prices, team, game. */
+    function cmpSlotInfo(slot) {
+        const row    = slot.row;
+        const detail = row?.closest('.game-detail');
+        const side   = detail ? rowTeamSide(row) : null;
+        const home   = detail?.dataset.home || '', away = detail?.dataset.away || '';
+        const team   = side === 'home' ? home : side === 'away' ? away : '';
+        const opp    = side === 'home' ? away : side === 'away' ? home : '';
+        let game = '';
+        if (team && opp) game = `${shortTeam(team, slot.sport)} ${side === 'away' ? '@' : 'vs'} ${shortTeam(opp, slot.sport)}`;
+        else if (home && away) game = `${shortTeam(away, slot.sport)} @ ${shortTeam(home, slot.sport)}`;
+        const when = fmtGameWhen(slot.eventId);
+        return {
+            slot, row, team, opp,
+            game:   [game, when].filter(Boolean).join(' · '),
+            line:   row ? rowLine(row) : null,
+            yn:     !!row?.dataset.yn,
+            label:  row?.dataset.marketLabel || MARKET_LABELS?.[cmpBase(slot.marketKey)] || cmpBase(slot.marketKey).replace(/^player_/, '').replace(/_/g, ' '),
+            prices: row ? rowPrices(row) : null,
+        };
+    }
+
     function openCompareModal() {
         if (!compareSlots.a || !compareSlots.b) return;
+        const slotA = compareSlots.a, slotB = compareSlots.b;
+        const infoA = cmpSlotInfo(slotA), infoB = cmpSlotInfo(slotB);
 
-        compareLoading.hidden = false;
-        compareContent.hidden = true;
+        compareMarket.textContent = infoA.label;
+        compareSideSeg.hidden = true;
         compareModal.hidden   = false;
         document.body.classList.add('odds-modal-open');
 
-        const slotA = compareSlots.a;
-        const slotB = compareSlots.b;
+        // Only like-for-like: a passing-yards line means nothing next to a receptions line.
+        if (cmpBase(slotA.marketKey) !== cmpBase(slotB.marketKey)) {
+            compareMarket.textContent = '';
+            compareLoading.hidden = true;
+            compareContent.innerHTML = `<div class="cmpx__empty"><strong>Pick two players in the same market</strong>
+                <span>${escHtml(slotA.player)} is on ${escHtml(infoA.label)} and ${escHtml(slotB.player)} is on ${escHtml(infoB.label)}. Compare buttons sit on every row, so pick the same market for both players.</span></div>`;
+            compareContent.hidden = false;
+            cmpx = null;
+            return;
+        }
 
-        // Read the current line from the DOM at modal-open time so stepper adjustments are reflected.
-        const currentLine = (slot) => parseFloat(slot.row?.querySelector('.line-stepper__val')?.textContent.trim()) || null;
-        slotA.propLine = currentLine(slotA);
-        slotB.propLine = currentLine(slotB);
+        compareLoading.hidden = false;
+        compareContent.hidden = true;
 
-        const fetchPlayer = (slot) => fetch(statsightAjax.url + '?' + new URLSearchParams({
+        const fetchPlayer = (slot, info) => fetch(statsightAjax.url + '?' + new URLSearchParams({
             action:      'statsight_get_player_stats',
             nonce:       statsightAjax.nonce,
             sport:       slot.sport,
             player_name: slot.player,
             market_key:  slot.marketKey,
             event_id:    slot.eventId,
+            opponent:    info.opp || '',
         })).then(r => r.json());
 
-        Promise.all([fetchPlayer(slotA), fetchPlayer(slotB)])
+        Promise.all([fetchPlayer(slotA, infoA), fetchPlayer(slotB, infoB)])
             .then(function ([jsonA, jsonB]) {
+                if (compareModal.hidden) return;
                 compareLoading.hidden = true;
                 if (!jsonA.success || !jsonB.success) {
                     const isPlanError = !jsonA.success && jsonA.data?.plan_required || !jsonB.success && jsonB.data?.plan_required;
                     compareContent.innerHTML = isPlanError
-                        ? `<p class="compare-error"><strong>Pro feature</strong> — Player comparisons are available on the Pro plan and above.<br><a href="${escHtml(statsightAjax.homeUrl)}" class="modal-upgrade-btn">View plans &rarr;</a></p>`
-                        : `<p class="compare-error">Could not load player data.</p>`;
+                        ? `<div class="cmpx__empty"><strong>Pro feature</strong><span>Player comparisons are available on the Pro plan and above.</span><a href="${cmpAttr(statsightAjax.homeUrl)}" class="cmpx__btn cmpx__btn--primary">View plans &rsaquo;</a></div>`
+                        : `<div class="cmpx__empty"><strong>Could not load player data.</strong></div>`;
                     compareContent.hidden = false;
                     return;
                 }
-                renderComparison(slotA, jsonA.data, slotB, jsonB.data);
+                cmpx = { m: [cmpModel(infoA, jsonA.data), cmpModel(infoB, jsonB.data)], side: 'over', yn: infoA.yn && infoB.yn, watched: false };
+                compareSideSeg.hidden = cmpx.yn;
+                cmpDraw();
                 compareContent.hidden = false;
             })
             .catch(function () {
                 compareLoading.hidden = true;
-                compareContent.innerHTML = `<p class="compare-error">Request failed.</p>`;
+                compareContent.innerHTML = `<div class="cmpx__empty"><strong>Request failed.</strong></div>`;
                 compareContent.hidden = false;
             });
     }
 
-    function renderComparison(slotA, dataA, slotB, dataB) {
-        const buildStatRows = (data, slot) => {
-            const { gamelog } = data;
-            if (!gamelog || gamelog.length === 0) return '<p class="compare-no-data">No recent game data.</p>';
-
-            // Averages of the market's own number (e.g. PRA, not P / R / A)
-            const recentAvg = typeof data.market_avg === 'number' ? data.market_avg.toFixed(1) : '—';
-            const seasonAvg = typeof data.market_season_avg === 'number' ? data.market_season_avg.toFixed(1) : '—';
-
-            // Hit rate
-            const vals = gamelog.map(gameValue).filter(v => v !== null);
-            let hitRateHtml = '';
-            if (slot.propLine !== null && vals.length > 0) {
-                const hits = vals.filter(v => v > slot.propLine).length;
-                const pct = Math.round((hits / vals.length) * 100);
-                const cls = pct >= 60 ? 'hit-rate-chip--high' : pct <= 40 ? 'hit-rate-chip--low' : 'hit-rate-chip--mid';
-                hitRateHtml = `<span class="hit-rate-chip ${cls}" style="font-size:0.85rem;padding:0.2em 0.6em">${hits}/${vals.length} (${pct}%)</span>`;
-            }
-
-            // Last 5 games (gamelog is oldest-first; take the tail)
-            const last5 = gamelog.slice(-5).reverse().map(function (g) {
-                const val = gameValue(g);
-                const cls = slot.propLine !== null && val !== null ? (val > slot.propLine ? 'compare-game--hit' : 'compare-game--miss') : '';
-                return `<div class="compare-game ${cls}">
-                    <span class="compare-game__opp">${escHtml(g.opponent)}</span>
-                    <span class="compare-game__val">${val !== null ? val.toFixed(1) : '—'}</span>
-                </div>`;
-            }).join('');
-
-            return `
-                <div class="compare-stats">
-                    <div class="compare-stats__line">
-                        <span class="compare-stats__label">Line</span>
-                        <span class="compare-stats__val">${slot.propLine ?? '—'}</span>
-                    </div>
-                    <div class="compare-stats__line">
-                        <span class="compare-stats__label">L10 Avg</span>
-                        <span class="compare-stats__val">${escHtml(recentAvg)}</span>
-                    </div>
-                    <div class="compare-stats__line">
-                        <span class="compare-stats__label">Season Avg</span>
-                        <span class="compare-stats__val">${escHtml(seasonAvg)}</span>
-                    </div>
-                    <div class="compare-stats__line">
-                        <span class="compare-stats__label">Hit Rate</span>
-                        <span class="compare-stats__val">${hitRateHtml || '—'}</span>
-                    </div>
-                    <div class="compare-stats__label compare-stats__label--section">Last 5 Games</div>
-                    <div class="compare-games">${last5 || '<span style="color:var(--color-text-dim)">No data</span>'}</div>
-                </div>`;
+    function cmpModel(info, data) {
+        const recent = (data.gamelog || []).map(g => ({ v: gameValue(g), opp: g.opponent || '' })).filter(g => g.v !== null);
+        const season = Array.isArray(data.season_values) && data.season_values.length ? data.season_values : null;
+        const initials = info.slot.player.split(/\s+/).filter(w => /^[A-Za-z]/.test(w) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(w)).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+        return {
+            info, data, recent, season, initials,
+            name: info.slot.player, line: info.line,
+            l10:  typeof data.market_avg === 'number' ? data.market_avg : null,
+            sAvg: typeof data.market_season_avg === 'number' ? data.market_season_avg : null,
+            def:  data.stat_defense || null,
         };
+    }
+
+    /** One player's numbers for the chosen side. Everything is "higher is better for this side". */
+    function cmpSide(p, over) {
+        const ln  = p.line;
+        const has = ln !== null;
+        const hit = v => over ? v > ln : v < ln;
+        const pr  = p.info.prices ? (over ? p.info.prices.over : p.info.prices.under) : null;
+        const l10 = p.recent.slice(-10);
+        const h10 = has && l10.length ? l10.filter(g => hit(g.v)).length : null;
+        const hS  = has && p.season ? p.season.filter(hit).length : null;
+        const dir = over ? 1 : -1;
+        return {
+            p, pr, l10n: l10.length, h10, hS, sN: p.season ? p.season.length : 0,
+            r10: h10 !== null ? h10 / l10.length : null,
+            rS:  hS !== null && p.season.length ? hS / p.season.length : null,
+            d10: has && p.l10 !== null ? (p.l10 - ln) * dir : null,
+            dS:  has && p.sAvg !== null ? (p.sAvg - ln) * dir : null,
+            // #1 allows the fewest: a high rank is a soft matchup for the over, a low one for the under.
+            defScore: p.def ? (over ? p.def.rank : (p.def.team_count || 32) + 1 - p.def.rank) : null,
+            ev:  pr && typeof pr.ev === 'number' ? pr.ev : null,
+            l5:  p.recent.slice(-5),
+            hit,
+        };
+    }
+
+    function cmpDraw() {
+        if (!cmpx) return;
+        const over  = cmpx.side === 'over';
+        const sName = cmpx.yn ? 'Yes' : over ? 'Over' : 'Under';
+        const sLow  = sName.toLowerCase();
+        const m     = cmpx.m.map(p => cmpSide(p, over));
+        compareSideSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.side === cmpx.side)));
+
+        // Rows: each returns the winning column (0/1) or -1 for a tie or missing data.
+        const better = (a, b) => (a == null || b == null || a === b) ? -1 : a > b ? 0 : 1;
+        const defLabel = m[0].p.def?.label || m[1].p.def?.label || '';
+        const rows = [
+            { k: 'Hit rate · last 10', n: x => x.r10, t: x => x.h10 !== null ? `${x.h10}/${x.l10n}` : '—', sub: x => x.r10 !== null ? Math.round(x.r10 * 100) + '%' : '',
+              tip: `Recent games that went ${sLow} this player's line` },
+            { k: 'Hit rate · season', n: x => x.rS, t: x => x.hS !== null ? `${x.hS}/${x.sN}` : '—', sub: () => '',
+              tip: `Games this season that went ${sLow} this player's line` },
+            { k: 'L10 avg vs line', n: x => x.d10, t: x => x.d10 !== null ? cmpSg(x.d10) : '—', sub: x => x.p.l10 !== null ? cmpNum(x.p.l10) : '',
+              tip: `Last-10 average minus the line (${over ? 'above' : 'below'} the line is good for the ${sLow})` },
+            { k: 'Season avg vs line', n: x => x.dS, t: x => x.dS !== null ? cmpSg(x.dS) : '—', sub: x => x.p.sAvg !== null ? cmpNum(x.p.sAvg) : '',
+              tip: `Season average against the line (${over ? 'above' : 'below'} is good for the ${sLow})` },
+            ...(m[0].p.def || m[1].p.def ? [{ k: 'Opponent ' + defLabel, n: x => x.defScore, t: x => x.p.def ? '#' + x.p.def.rank : '—', sub: x => x.p.def?.abbr || '',
+              tip: `League rank of the opponent's ${defLabel} by ${m[0].p.def?.unit || 'yards'} allowed (#1 allows the fewest). ${over ? 'A weaker defense helps the over.' : 'A tougher defense helps the under.'}` }] : []),
+            { k: 'EV at best price', n: x => x.ev, t: x => x.ev !== null ? cmpSg(x.ev) + '%' : '—', sub: () => '',
+              tip: 'Best price against the no-vig fair price across books' },
+        ].map(r => ({ ...r, w: better(r.n(m[0]), r.n(m[1])) }));
+
+        // The pick: more row wins; a tie goes to the better recent hit rate.
+        const wins  = [0, 1].map(i => rows.filter(r => r.w === i).length);
+        const rated = rows.filter(r => r.w !== -1).length;
+        let win = wins[0] === wins[1] ? better(m[0].r10, m[1].r10) : wins[0] > wins[1] ? 0 : 1;
+        const anyData = m.some(x => x.h10 !== null);
+        if (!anyData) win = -1;
+
+        const sideOf = i => i ? ' is-right' : '';
+        const heads = m.map((x, i) => {
+            const pr = x.pr;
+            const img = x.p.data.headshot
+                ? `<img src="${cmpAttr(x.p.data.headshot)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+            return `<div class="cmpx-p${sideOf(i)}${i === win ? ' is-win' : ''}">
+                <div class="cmpx-p__shot"><span>${escHtml(x.p.initials)}</span>${img}</div>
+                <div class="cmpx-p__info">
+                    <span class="cmpx-p__name"><button type="button" class="cmpx-p__link" data-cmp-player="${i}">${escHtml(x.p.name)}</button>${i === win ? `<span class="cmpx-badge">Better ${escHtml(sLow)}</span>` : ''}</span>
+                    <span class="cmpx-p__game">${escHtml(x.p.info.game)}</span>
+                    <span class="cmpx-p__line"><span>${sName} <b>${cmpx.yn ? '' : escHtml(cmpNum(x.p.line))}</b></span>${pr ? `<span class="cmpx-p__best">best <b>${escHtml(fmtOdds(pr.odds))}</b> ${escHtml(pr.book)}</span>` : '<span class="cmpx-p__best">no price</span>'}</span>
+                </div>
+            </div>`;
+        }).join('');
+
+        const pill = (r, x, i) => {
+            const sub = r.sub(x);
+            const subHtml = sub ? `<small>${escHtml(sub)}</small>` : '';
+            return `<span class="cmpx-v${r.w === i ? ' is-win' : ''}">${i ? subHtml : ''}${escHtml(r.t(x))}${i ? '' : subHtml}</span>`;
+        };
+        const table = rows.map(r => `<div class="cmpx-r" title="${cmpAttr(r.tip)}">
+                <div class="cmpx-r__l">${pill(r, m[0], 0)}</div>
+                <span class="cmpx-r__k">${escHtml(r.k)}</span>
+                <div class="cmpx-r__r">${pill(r, m[1], 1)}</div>
+            </div>`).join('');
+
+        const charts = m.map((x, i) => {
+            const ln = x.p.line;
+            const games = x.l5;
+            if (!games.length) return `<div class="cmpx-l5${sideOf(i)}"><div class="cmpx-l5__head"><span>Last 5 games</span></div><p class="cmpx-l5__none">No recent games.</p></div>`;
+            const max = Math.max(...games.map(g => g.v), ln || 0, 1) * 1.1;
+            const hits = ln !== null ? games.filter(g => x.hit(g.v)).length : null;
+            const bars = games.map(g => {
+                const hit = ln !== null && x.hit(g.v);
+                return `<div class="cmpx-bar"><span class="cmpx-bar__v${hit ? ' is-hit' : ''}">${escHtml(cmpNum(g.v))}</span><i class="${hit ? 'is-hit' : ''}" style="height:${(g.v / max * 90).toFixed(1)}px"></i></div>`;
+            }).join('');
+            const opps = games.map(g => `<span>${escHtml(g.opp)}</span>`).join('');
+            return `<div class="cmpx-l5${sideOf(i)}">
+                <div class="cmpx-l5__head"><span>Last 5 games<em> · ${escHtml(x.p.name)}</em></span>${hits !== null ? `<span>${hits} of ${games.length} ${escHtml(sLow)}${cmpx.yn ? '' : ' ' + escHtml(cmpNum(ln))}</span>` : ''}</div>
+                <div class="cmpx-l5__plot">${bars}${ln !== null && !cmpx.yn ? `<div class="cmpx-l5__line" style="bottom:${(ln / max * 90).toFixed(1)}px"></div>` : ''}</div>
+                <div class="cmpx-l5__opp">${opps}</div>
+            </div>`;
+        }).join('');
+
+        // Verdict: the two clearest differences, recent hit rate and average margin.
+        let vTitle, vWhy;
+        if (win === -1) {
+            vTitle = 'Too close to call';
+            vWhy   = anyData ? `They split the comparisons${rated ? ` ${wins[0]}–${wins[1]}` : ''}, and the recent hit rates are level.` : 'Not enough game data to compare these two.';
+        } else {
+            const W = m[win], L = m[1 - win];
+            vTitle = `Better ${sLow}: ${W.p.name} ${sLow}${cmpx.yn ? '' : ' ' + cmpNum(W.p.line)}`;
+            const why = [];
+            if (W.h10 !== null && L.h10 !== null) why.push(`${W.h10}/${W.l10n} recent hit rate vs ${L.h10}/${L.l10n}`);
+            if (W.d10 !== null && L.d10 !== null) why.push(`${cmpSg(W.d10)} avg margin vs ${cmpSg(L.d10)}`);
+            vWhy = `Wins ${wins[win]} of ${rated} comparisons${why.length ? ' — ' + why.join(', and ') : ''}.`;
+        }
+        if (m[0].ev !== null && m[1].ev !== null && m[0].ev < 0 && m[1].ev < 0) {
+            vWhy += ' Both are priced at negative EV; consider waiting for a better price.';
+        } else if (win !== -1 && m[win].ev !== null && m[win].ev < 0) {
+            vWhy += ` The best price is still ${cmpSg(m[win].ev)}% EV.`;
+        }
+
+        const pick = win === -1 ? null : m[win];
+        const url  = pick?.pr ? (ARB_BOOK_URLS[pick.pr.bk] || '') : '';
+        const bet  = pick?.pr
+            ? (url ? `<a class="cmpx__btn cmpx__btn--primary" href="${cmpAttr(url)}" target="_blank" rel="noopener sponsored">${escHtml(sName)}${cmpx.yn ? '' : ' ' + escHtml(cmpNum(pick.p.line))} ${escHtml(fmtOdds(pick.pr.odds))} at ${escHtml(pick.pr.book)} &rsaquo;</a>`
+                   : `<span class="cmpx__btn cmpx__btn--primary is-static">${escHtml(sName)} ${escHtml(fmtOdds(pick.pr.odds))} at ${escHtml(pick.pr.book)}</span>`)
+            : '';
+        const watched = cmpWatched();
+        const watchBtn = `<button type="button" class="cmpx__btn cmpx__btn--ghost${watched ? ' is-on' : ''}" data-cmp="watch">${watched ? '&#x2713; Both on watchlist' : 'Add both to watchlist'}</button>`;
 
         compareContent.innerHTML = `
-            <div class="compare-grid">
-                <div class="compare-player">
-                    <div class="compare-player__header">
-                        ${dataA.headshot ? `<img class="compare-player__headshot" src="${escHtml(dataA.headshot)}" alt="${escHtml(slotA.player)}" loading="lazy">` : ''}
-                        <div>
-                            <div class="compare-player__name">${escHtml(slotA.player)}</div>
-                            <div class="compare-player__market">${escHtml(slotA.marketKey.replace(/_/g, ' '))}</div>
-                        </div>
-                    </div>
-                    ${buildStatRows(dataA, slotA)}
-                </div>
-                <div class="compare-divider"></div>
-                <div class="compare-player">
-                    <div class="compare-player__header">
-                        ${dataB.headshot ? `<img class="compare-player__headshot" src="${escHtml(dataB.headshot)}" alt="${escHtml(slotB.player)}" loading="lazy">` : ''}
-                        <div>
-                            <div class="compare-player__name">${escHtml(slotB.player)}</div>
-                            <div class="compare-player__market">${escHtml(slotB.marketKey.replace(/_/g, ' '))}</div>
-                        </div>
-                    </div>
-                    ${buildStatRows(dataB, slotB)}
-                </div>
+            <div class="cmpx-heads">${heads}</div>
+            <div class="cmpx-table">${table}</div>
+            <div class="cmpx-charts">${charts}</div>
+            <div class="cmpx-verdict">
+                <div class="cmpx-verdict__text"><strong>${escHtml(vTitle)}</strong><span>${escHtml(vWhy)}</span></div>
+                <div class="cmpx-verdict__actions">${watchBtn}${bet}</div>
             </div>`;
     }
 
-    compareModalClose.addEventListener('click', function () {
-        compareModal.hidden = true;
-        document.body.classList.remove('odds-modal-open');
+    /** Both rows are on the watchlist at their current lines. */
+    function cmpWatched() {
+        if (!cmpx) return false;
+        return cmpx.m.every(p => {
+            const r = p.info.row;
+            const ln = r?.querySelector('.line-stepper__val')?.textContent.trim() || '';
+            return r && watchlistMap[watchlistKey(p.name, r.dataset.market || '', r.dataset.eventId || '', ln)] != null;
+        });
+    }
+
+    compareSideSeg.addEventListener('click', function (e) {
+        const b = e.target.closest('button[data-side]');
+        if (!b || !cmpx || cmpx.side === b.dataset.side) return;
+        cmpx.side = b.dataset.side;
+        cmpDraw();
     });
-    compareModal.querySelector('.odds-modal__backdrop').addEventListener('click', function () {
-        compareModal.hidden = true;
-        document.body.classList.remove('odds-modal-open');
+
+    compareContent.addEventListener('click', function (e) {
+        const link = e.target.closest('[data-cmp-player]');
+        if (link && cmpx) {
+            const row = cmpx.m[+link.dataset.cmpPlayer]?.info.row;
+            closeCompareModal();
+            row?.querySelector('.col-player')?.click();
+            return;
+        }
+        const w = e.target.closest('[data-cmp="watch"]');
+        if (w && cmpx) {
+            if (statsightAjax.plan !== 'sharp') { window.location.href = statsightAjax.homeUrl; return; }
+            if (cmpWatched()) return;
+            // The rows' own watch buttons do the saving, so the table, consensus and watchlist page stay in step.
+            cmpx.m.forEach(p => {
+                const r = p.info.row;
+                const ln = r?.querySelector('.line-stepper__val')?.textContent.trim() || '';
+                if (r && watchlistMap[watchlistKey(p.name, r.dataset.market || '', r.dataset.eventId || '', ln)] == null) {
+                    r.querySelector('.track-bet-btn')?.click();
+                }
+            });
+            cmpDraw();
+        }
+    });
+
+    compareModalClose.addEventListener('click', closeCompareModal);
+    compareModal.querySelector('.odds-modal__backdrop').addEventListener('click', closeCompareModal);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && !compareModal.hidden) closeCompareModal();
     });
 
     // Delegated click handler for alert bell buttons.

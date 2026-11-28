@@ -5114,6 +5114,8 @@ function statsight_ajax_get_player_stats(): void {
         'market_season_avg' => $market_season_avg !== null ? round( $market_season_avg, 1 ) : null,
         'market_season_full' => $market_season_full !== null ? round( $market_season_full, 1 ) : null,
         'season_full_games'  => count( $full_season ),
+        // The market's number in every game this season, for season hit rates (compare modal).
+        'season_values'      => array_values( array_filter( array_map( $market_value, $log ), fn( $v ) => $v !== null ) ),
         'limited_rule'       => $limit_rule['text'] ?? null,
         'stat_defense'       => statsight_stat_defense( $sport, $market_key, $opponent ),
         'live'               => $live_stats && 'in' === $live_stats['state'] ? statsight_player_live_read( $sport, (string) $athlete_id, $market_key ) : null,
