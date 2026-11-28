@@ -5093,8 +5093,9 @@ function fmtGameWhen(eventId, iso) {
         toggle.className = 'ai-analysis-card__toggle';
         toggle.setAttribute('aria-expanded', 'false');
         toggle.innerHTML = '<span class="ai-analysis-card__icon">✦</span><span class="ai-analysis-card__label">AI analysis for this game</span><span class="ai-analysis-card__badge">PRO</span><span class="ai-analysis-card__chevron">›</span>';
-        const aiCatTabs = detail.querySelector('.game-detail__cat-tabs');
-        if (aiCatTabs) aiCatTabs.parentNode.insertBefore(card, aiCatTabs);
+        // Directly under the game header (and its AI button), above the poll and the category tabs.
+        const aiAnchor = detail.querySelector('.poll-card') || detail.querySelector('.game-detail__cat-tabs');
+        if (aiAnchor) aiAnchor.parentNode.insertBefore(card, aiAnchor);
         else detail.querySelector('.game-detail__body')?.appendChild(card);
         const aiSlot = detail.querySelector('.game-head__ai');
         if (aiSlot) aiSlot.appendChild(toggle);
