@@ -2,12 +2,10 @@
 /**
  * Public feature pages: /features/ (overview) and /features/{slug}/ (one per feature), with the screenshots in
  * assets/features/. Served by a rewrite rule rather than WP pages, so there's nothing to create in the admin;
- * the rules flush themselves once when STATSIGHT_FEATURES_RW changes.
+ * the rules re-register themselves whenever they're missing from the saved rewrite rules.
  */
 
 defined( 'ABSPATH' ) || exit;
-
-const STATSIGHT_FEATURES_RW = '1';
 
 /**
  * Every feature, in menu order. `plan` is the lowest plan that includes it; `app` is where it lives in the app.
@@ -183,9 +181,11 @@ function statsight_feature_plan_label( string $plan ): string {
 add_action( 'init', function () {
     add_rewrite_rule( '^features/?$', 'index.php?xs_feature=index', 'top' );
     add_rewrite_rule( '^features/([a-z0-9-]+)/?$', 'index.php?xs_feature=$matches[1]', 'top' );
-    if ( get_option( 'statsight_features_rw' ) !== STATSIGHT_FEATURES_RW ) {
+    // Self-healing: anything that rebuilds the rewrite rules without these (a plugin update, a permalinks save
+    // in a context where the theme isn't loaded) drops /features/. Re-add them whenever they're missing.
+    $rules = get_option( 'rewrite_rules' );
+    if ( is_array( $rules ) && ( ! isset( $rules['^features/?$'] ) || ! isset( $rules['^features/([a-z0-9-]+)/?$'] ) ) ) {
         flush_rewrite_rules( false );
-        update_option( 'statsight_features_rw', STATSIGHT_FEATURES_RW );
     }
 } );
 
