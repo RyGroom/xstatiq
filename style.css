@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.98
+Version: 9.99
 Text Domain: statsight
 */
 
@@ -11687,11 +11687,12 @@ tr.is-deep-linked td { background: rgba(76, 141, 255, 0.14) !important; transiti
 .arbx b { font-weight: inherit; }
 .arbx-mono, .arbx-profit, .arbx-pct, .arbx-age, .arbx-leg__odds, .arbx-leg__stake, .arbx-mkt b, .arbx-stake__box, .arbx-ghead__sum, .arbx-bookopt__n, .arbx-count b, .arbx-tray__name b {
     font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
-.arbx-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.arbx-head__text { display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
+.arbx-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'title stake alert'; align-items: end; column-gap: 12px; row-gap: 14px; }
+.arbx-head__text { grid-area: title; display: flex; flex-direction: column; gap: 6px; max-width: 560px; min-width: 0; }
 .arbx-title { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.015em; line-height: 1.15; color: #e8eaed; }
 .arbx-subtitle { margin: 0; font-size: 14px; line-height: 1.5; color: #8b9099; text-wrap: pretty; }
-.arbx-head__right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.arbx-stakebar { grid-area: stake; display: flex; align-items: center; gap: 12px; }
+.arbx-popwrap--alert { grid-area: alert; justify-self: end; }
 .arbx-stake { display: flex; align-items: center; gap: 12px; }
 .arbx-stake__label { font-size: 13px; color: #8b9099; }
 .arbx-stake__box { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 12px; border-radius: 8px; background: #12151b; border: 1px solid #2a2f38; box-sizing: border-box; color: #6b717c; }
@@ -11828,6 +11829,7 @@ a.arbx-leg__link:hover .arbx-leg__bk { color: #c4c8cf; }
 .arbx-leg__odds b { font-size: 15px; font-weight: 700; }
 .arbx-leg__bk { font-size: 11px; color: #8b9099; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .arbx-leg__bk em { font-style: normal; color: #f5b83d; }
+.arbx-leg__how { color: #6b717c; }
 .arbx-leg__r { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
 .arbx-leg__tag { font-size: 10px; font-weight: 600; letter-spacing: .04em; color: #6b717c; }
 .arbx-leg.is-placed .arbx-leg__tag { color: #4ade80; }
@@ -11886,17 +11888,28 @@ button.arbx-card__verify u { text-underline-offset: 2px; white-space: nowrap; }
 .arbx-card__prop { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .arbx-card__prop .arbx-name { white-space: normal; }
 .arbx-card__prop .arbx-sub { font-size: 11px; white-space: normal; }
-.arbx-card__profit { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; text-align: right; }
+.arbx-card__profit { display: grid; grid-template-columns: auto auto; justify-content: end; align-items: baseline; row-gap: 2px; flex: none; text-align: right; }
+.arbx-card__profit .arbx-profit { grid-column: 1 / -1; justify-self: end; }
+.arbx-card__age::before { content: ' · '; white-space: pre; font-size: 11px; color: #8b9099; }
 .arbx-card__profit .arbx-profit { font-size: 18px; }
 .arbx-card__age .arbx-age { font-size: 11px; }
 .arbx-card__legs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .arbx-card .arbx-leg { height: auto; min-height: 56px; padding: 0; gap: 0; align-items: stretch; overflow: hidden; }
-.arbx-card .arbx-ck { align-self: center; margin: 0 9px; }
-.arbx-card .arbx-leg__link { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 8px 10px 8px 0; }
-.arbx-card .arbx-leg__l { order: 0; }
-.arbx-card .arbx-leg__r { flex-direction: row-reverse; justify-content: space-between; align-items: baseline; }
-.arbx-card .arbx-leg__bk { order: -1; }
-.arbx-card .arbx-leg__l { flex-direction: column-reverse; }
+/* Left: a 36px tick zone (the whole strip is the tap target); right: "Over · Book", odds + stake, tag */
+.arbx-card .arbx-ck { position: relative; isolation: isolate; width: 36px; height: auto; align-self: stretch; margin: 0; border: 0; border-right: 1px solid #1c1f26; border-radius: 0; background: transparent; color: #0a0c10; }
+.arbx-card .arbx-ck::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid #5b606a; }
+.arbx-card .arbx-ck:hover::before { border-color: #a6abb4; }
+.arbx-card .arbx-leg.is-placed .arbx-ck { background: transparent; }
+.arbx-card .arbx-leg.is-placed .arbx-ck::before { background: #22c55e; border-color: #22c55e; }
+.arbx-card .arbx-leg.is-hedge .arbx-ck::before { border-color: #7aaaff; }
+.arbx-card .arbx-leg.is-placed .arbx-ck, .arbx-card .arbx-leg.is-hedge .arbx-ck { border-color: #1c1f26; }
+.arbx-card .arbx-leg__link { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'bk bk' 'odds stake' 'tag tag'; align-items: baseline; gap: 2px 6px; padding: 8px 10px; }
+.arbx-card .arbx-leg__l, .arbx-card .arbx-leg__r { display: contents; }
+.arbx-card .arbx-leg__bk { grid-area: bk; }
+.arbx-card .arbx-leg__odds { grid-area: odds; }
+.arbx-card .arbx-leg__stake { grid-area: stake; font-size: 12px; font-weight: 500; color: #a6abb4; }
+.arbx-card .arbx-leg__tag { grid-area: tag; }
+.arbx-card .arbx-leg__how { display: none; }
 .arbx-card .arbx-status { margin: 0; padding: 8px 10px; }
 .arbx-card .arbx-status i { display: none; }
 .arbx-card__hint { font-size: 11px; color: #5b606a; }
@@ -11904,11 +11917,26 @@ button.arbx-card__verify u { text-underline-offset: 2px; white-space: nowrap; }
 .arbx-cards .arbx-ghead { padding: 8px 2px 0; border: 0; justify-content: space-between; font-size: 12px; }
 
 @media (max-width: 719px) {
-    .arbx-head__right { width: 100%; }
-    .arbx-pop--alert { right: auto; left: 0; width: min(300px, calc(100vw - 32px)); }
+    .arbx-pop--alert { width: min(300px, calc(100vw - 32px)); }
     .arbx-search { max-width: none; flex-basis: 100%; }
     .arbx-spacer { display: none; }
     .arbx-pop--sort { right: 0; }
+}
+/* Card widths (under 720px): fixed grids so no control ends up alone on a row */
+@media (max-width: 719px) {
+    .arbx-head { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title alert' 'stake stake'; align-items: start; }
+    .arbx-stakebar { justify-content: space-between; padding: 8px 8px 8px 14px; border-radius: 10px; background: #12151b; border: 1px solid #1f232b; }
+    .arbx-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'search search' 'min fresh' 'books sort' 'count count'; gap: 8px; }
+    .arbx-search { grid-area: search; }
+    .arbx-minwrap { grid-area: min; min-width: 0; }
+    .arbx-minwrap .arbx-seg { flex: 1; }
+    .arbx-minwrap .arbx-seg button { flex: 1; text-align: center; }
+    .arbx-chipbtn[data-arb-fresh] { grid-area: fresh; justify-content: center; }
+    .arbx-popwrap--books { grid-area: books; min-width: 0; }
+    .arbx-popwrap--sort { grid-area: sort; }
+    .arbx-popwrap--books .arbx-dropbtn, .arbx-popwrap--sort .arbx-dropbtn { width: 100%; box-sizing: border-box; }
+    .arbx-dropbtn .arbx-caret { margin-left: auto; }
+    .arbx-count { grid-area: count; }
 }
 
 /* =========================================================

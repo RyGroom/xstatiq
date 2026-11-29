@@ -2873,7 +2873,7 @@ function fmtGameWhen(eventId, iso) {
             title="${placedLeg ? 'Placed — tap to undo' : hedge ? 'Tick once the hedge is placed' : 'Tick once this bet is placed'}">${placedLeg ? '✓' : ''}</button>`;
         const inner = `<span class="arbx-leg__l">
                 <span class="arbx-leg__odds">${moved ? `<s>${escHtml(fmtOdds(r.odds0[i]))}</s>` : ''}<b>${escHtml(r.gone && hedge ? '—' : fmtOdds(odds))}</b></span>
-                <span class="arbx-leg__bk">${arbMobile.matches ? (i ? 'Under' : 'Over') + ' · ' : ''}${escHtml(fmtBook(bk))}${url ? '' : '<em> · not linked</em>'}</span>
+                <span class="arbx-leg__bk">${arbMobile.matches ? (i ? 'Under' : 'Over') + ' · ' : ''}${escHtml(fmtBook(bk))}${url ? '<span class="arbx-leg__how"> · homepage</span>' : '<em> · not linked</em>'}</span>
             </span>
             <span class="arbx-leg__r"><span class="arbx-leg__tag">${tag}</span><span class="arbx-leg__stake">${escHtml(arbMoney(r.stakes[i], r.whole))}</span></span>`;
         const tip = (url ? `Opens ${fmtBook(bk)} — find the player there` : `${fmtBook(bk)} isn't linked from xstatiq — place this one in their app`) + ` · returns ${arbUsd(ret)}`;
@@ -2896,7 +2896,7 @@ function fmtGameWhen(eventId, iso) {
         if (arbMobile.matches) {
             return `<article class="arbx-card${r.prog ? ' is-progress' : ''}">
                 <div class="arbx-card__top">
-                    <div class="arbx-card__prop"><a class="arbx-name" href="${escHtml(propUrl)}">${escHtml(r.player)}</a><span class="arbx-mkt">${escHtml(r.label)} <b>${escHtml(line)}</b></span><span class="arbx-sub">${escHtml(r.matchup)}${r.when ? ' · ' + escHtml(r.when) : ''}</span></div>
+                    <div class="arbx-card__prop"><a class="arbx-name" href="${escHtml(propUrl)}">${escHtml(r.player)}</a><span class="arbx-mkt">${escHtml(r.label)} <b>${escHtml(line)}</b></span><span class="arbx-sub">${escHtml(String(r.matchup || '').split(' @ ').map(t => shortTeam(t, r.sport)).join(' @ '))}${r.when ? ' · ' + escHtml(r.when) : ''}</span></div>
                     <div class="arbx-card__profit">${arbProfitHtml(r)}<span class="arbx-card__age">${arbAgeHtml(r.age)}</span></div>
                 </div>
                 <div class="arbx-card__legs">${arbLegHtml(r, 0)}${arbLegHtml(r, 1)}</div>
@@ -3093,22 +3093,19 @@ function fmtGameWhen(eventId, iso) {
             container.innerHTML = `<div class="arbx">
                 <div class="arbx-head">
                     <div class="arbx-head__text"><h2 class="arbx-title">Arbitrage</h2><p class="arbx-subtitle">Bet both sides at two books: at the shown prices, you get the same return whichever side wins. Arbs close fast — act on fresh ones.</p></div>
-                    <div class="arbx-head__right">
-                        <label class="arbx-stake"><span class="arbx-stake__label">Total stake</span><span class="arbx-stake__box"><span>$</span><input type="number" min="1" step="1" inputmode="decimal" value="${escHtml(String(P.stake))}" data-arb-stake aria-label="Total stake in dollars"></span></label>
-                        <button type="button" class="arbx-switch" role="switch" aria-checked="${P.round}" data-arb-round><span class="arbx-switch__track"><span></span></span>Round to $1</button>
-                        <div class="arbx-popwrap"><button type="button" class="arbx-alertbtn" data-arb-pop-btn="alert" aria-expanded="false"><i></i><span>Alert me</span></button>
+                    <div class="arbx-stakebar"><label class="arbx-stake"><span class="arbx-stake__label">Total stake</span><span class="arbx-stake__box"><span>$</span><input type="number" min="1" step="1" inputmode="decimal" value="${escHtml(String(P.stake))}" data-arb-stake aria-label="Total stake in dollars"></span></label><button type="button" class="arbx-switch" role="switch" aria-checked="${P.round}" data-arb-round><span class="arbx-switch__track"><span></span></span>Round to $1</button></div>
+                    <div class="arbx-popwrap arbx-popwrap--alert"><button type="button" class="arbx-alertbtn" data-arb-pop-btn="alert" aria-expanded="false"><i></i><span>Alert me</span></button>
                             <div class="arbx-pop arbx-pop--alert" data-arb-pop="alert" hidden></div></div>
-                    </div>
                 </div>
                 <div class="arbx-controls">
                     <label class="arbx-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" placeholder="Search team or player" data-arb-q aria-label="Search arbs"></label>
                     <span class="arbx-minwrap"><span class="arbx-minlabel">Min profit</span><span class="arbx-seg" data-arb-mins></span></span>
                     <button type="button" class="arbx-chipbtn" data-arb-fresh aria-pressed="false" title="Hide arbs found 10+ minutes ago"><span class="arbx-check"></span>Fresh only</button>
-                    <div class="arbx-popwrap"><button type="button" class="arbx-dropbtn" data-arb-pop-btn="books" aria-expanded="false">Books <span class="arbx-mono" data-arb-books-label></span><i class="arbx-heavy" data-arb-heavy title="Some books are in 5+ arbs" hidden></i><span class="arbx-caret"></span></button>
+                    <div class="arbx-popwrap arbx-popwrap--books"><button type="button" class="arbx-dropbtn" data-arb-pop-btn="books" aria-expanded="false">Books <span class="arbx-mono" data-arb-books-label></span><i class="arbx-heavy" data-arb-heavy title="Some books are in 5+ arbs" hidden></i><span class="arbx-caret"></span></button>
                         <div class="arbx-pop arbx-pop--books" data-arb-pop="books" hidden><p class="arbx-pop__help">Uncheck books you're limited at. Amber = in 5+ arbs, where accounts get limited fastest.</p><div class="arbx-pop__list"></div></div></div>
                     <span class="arbx-spacer"></span>
                     <span class="arbx-count"><b data-arb-count>0</b> arbs</span>
-                    <div class="arbx-popwrap"><button type="button" class="arbx-dropbtn" data-arb-pop-btn="sort" aria-expanded="false">Sort <b data-arb-sort-label></b><span class="arbx-caret"></span></button>
+                    <div class="arbx-popwrap arbx-popwrap--sort"><button type="button" class="arbx-dropbtn" data-arb-pop-btn="sort" aria-expanded="false">Sort <b data-arb-sort-label></b><span class="arbx-caret"></span></button>
                         <div class="arbx-pop arbx-pop--sort" data-arb-pop="sort" hidden></div></div>
                 </div>
                 <div class="arbx-tray" data-arb-tray hidden></div>
