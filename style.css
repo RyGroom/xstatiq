@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.97
+Version: 9.98
 Text Domain: statsight
 */
 
@@ -13100,3 +13100,15 @@ html { scroll-behavior: smooth; }
 .smx-card .smx-detail { padding: 0; }
 .smx-card .smx-detail__books { min-width: 0; }
 .smx .ftx-note b { color: #e8eaed; font-weight: 600; }
+
+/* ── Sideways-scrolling rows never scroll vertically ──────────────────────
+   overflow-x: auto makes overflow-y auto too, so a 1–2px overhang (a tab underline, a badge) let a row be dragged up
+   out of view on touch screens. Every tab/chip/card row that scrolls sideways is locked vertically here, and the
+   tab underlines sit inside their row instead of overlapping the line below it (that overlap was the overhang).
+   Keep this block at the end of the file so it wins over the tab rules above. */
+.league-tabs, .props-modes, .game-strip, .game-detail__cat-tabs, .pm-chips, .pmx-tabs, .lvt-games, .lvt-chips,
+.bvx-tabs, .bvx-markets, .cmx-tabs, .acx-nav, .mvx-chips, .aip-picks, .panel-view-toggle {
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+}
+.props-topbar .league-tab-btn, .game-detail .cat-tab-btn { margin-bottom: 0; bottom: 0; }
