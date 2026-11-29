@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 10.0
+Version: 10.1
 Text Domain: statsight
 */
 
@@ -13142,3 +13142,13 @@ html { scroll-behavior: smooth; }
     overscroll-behavior-x: contain;
 }
 .props-topbar .league-tab-btn, .game-detail .cat-tab-btn { margin-bottom: 0; bottom: 0; }
+
+/* ── Search boxes: same magnifying glass as Live / Props / Best Value / Arbitrage ─────────────
+   (By Market, Futures, Sharp Moves, Watchlist and Community had none.) */
+.mvx-search, .wlx-search, .cmx-search {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 12px center;
+    padding-left: 34px;
+}
+.cmx-search { background-position: 14px center; padding-left: 38px; }
