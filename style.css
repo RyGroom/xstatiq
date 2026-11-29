@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.92
+Version: 9.93
 Text Domain: statsight
 */
 
@@ -11850,6 +11850,23 @@ a.arbx-leg__link:hover .arbx-leg__bk { color: #c4c8cf; }
 .arbx-status.is-live { background: #4c8dff12; color: #7aaaff; }
 .arbx-status.is-closed { background: #f8717112; color: #f87171; }
 .arbx-status.is-done { background: #22c55e12; color: #4ade80; }
+.arbx-status.is-verify { align-items: flex-start; justify-content: space-between; background: #f5b83d12; color: #f5c86a; }
+.arbx-status.is-verify i { margin-top: 5px; }
+.arbx-status.is-verify > span:not(.arbx-verify__acts) { flex: 1; }
+.arbx-verify__acts { display: flex; gap: 12px; flex: none; }
+.arbx-status.is-verify b { color: #e8eaed; font-weight: 600; }
+.arbx-status.is-verify .arbx-link { padding: 0 0 0 8px; color: #f5c86a; text-decoration: underline; text-underline-offset: 2px; }
+.arbx-status.is-verify .arbx-link:hover { color: #fff; }
+.arbx-status.is-verify .arbx-link:disabled { opacity: .6; cursor: default; text-decoration: none; }
+button.arbx-verify { padding: 0; background: none; border: 0; border-bottom: 1px dotted #f5b83d80; font-family: inherit; cursor: pointer; }
+button.arbx-verify:hover, button.arbx-verify.is-on { color: #ffd27a; border-bottom-style: solid; }
+button.arbx-card__verify { display: block; width: 100%; padding: 0; background: none; border: 0; text-align: left; font-family: inherit; cursor: pointer; }
+button.arbx-card__verify u { text-underline-offset: 2px; white-space: nowrap; }
+.arbx-card .arbx-status.is-verify { margin: 0; flex-direction: column; gap: 10px; }
+.arbx-card .arbx-verify__acts .arbx-link { padding: 0; }
+.arbx-toast { position: fixed; left: 0; right: 0; bottom: 20px; z-index: 61; width: max-content; max-width: calc(100vw - 32px); margin: 0 auto; padding: 10px 16px; border-radius: 10px;
+    background: #e8eaed; color: #0a0c10; font-size: 13px; font-weight: 600; box-shadow: 0 10px 30px #0008; }
+.arbx-toast[hidden] { display: none; }
 .arbx-ghead { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px 8px; border-top: 1px solid #1f232b; }
 .arbx-thead + .arbx-ghead { border-top: 0; }
 .arbx-ghead b { font-size: 13px; font-weight: 700; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

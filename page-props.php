@@ -2695,6 +2695,8 @@ function fmtGameWhen(eventId, iso) {
         pop: null,             // 'books' | 'sort' | 'alert'
         alert: null,           // server alert state
         checked: {},           // arb key => time the hedge leg was last re-checked
+        verify: null,          // arb key whose VERIFY note is open
+        reloaded: {},          // arb key => when its prices were reloaded from the note
     };
     const arbSavePrefs = () => { try { localStorage.setItem(ARB_PREFS_KEY, JSON.stringify(ARB.prefs)); } catch (e) { /* private mode */ } };
     let arbProgressTimer = null;
@@ -2839,6 +2841,24 @@ function fmtGameWhen(eventId, iso) {
         return why.join(' ');
     }
 
+    /** A short message at the bottom of the screen (e.g. an arb closed when its prices were reloaded). */
+    function arbToast(container, text) {
+        let el = document.querySelector('.arbx-toast');
+        if (!el) { el = document.createElement('div'); el.className = 'arbx-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+        el.textContent = text;
+        el.hidden = false;
+        clearTimeout(el._t);
+        el._t = setTimeout(() => { el.hidden = true; }, 4000);
+    }
+
+    /** The VERIFY note: why the arb is flagged, what to check at both books, and a way to reload the prices. */
+    function arbVerifyNote(r, verify) {
+        const t = ARB.reloaded[r.key];
+        const when = t ? (Date.now() - t < 60000 ? 'Prices reloaded just now — still showing.' : `Prices reloaded ${Math.round((Date.now() - t) / 60000)} min ago.`) : '';
+        return `<div class="arbx-status is-verify"><i></i><span>${escHtml(verify)} Before betting, open both books and confirm the player, line and price still match, and that both grade the prop the same way.${when ? ' <b>' + escHtml(when) + '</b>' : ''}</span>
+            <span class="arbx-verify__acts"><button type="button" class="arbx-link" data-arb-reload="${escHtml(r.key)}">Reload prices</button><button type="button" class="arbx-link" data-arb-verify="${escHtml(r.key)}">Hide</button></span></div>`;
+    }
+
     function arbLegHtml(r, i) {
         const p = r.prog, placedLeg = p && (p.placed === i || p.done), hedge = p && !p.done && p.placed !== i;
         const bk = r.books[i], url = ARB_BOOK_URLS[bk];
@@ -2878,7 +2898,7 @@ function fmtGameWhen(eventId, iso) {
                 </div>
                 <div class="arbx-card__legs">${arbLegHtml(r, 0)}${arbLegHtml(r, 1)}</div>
                 ${status ? `<div class="arbx-status ${status.cls}">${escHtml(status.text)}</div>` : '<div class="arbx-card__hint">Tap a price to open the book · tick ○ once placed</div>'}
-                ${verify ? `<div class="arbx-card__verify">Verify: ${escHtml(verify)}</div>` : ''}
+                ${verify ? (ARB.verify === r.key ? arbVerifyNote(r, verify) : `<button type="button" class="arbx-card__verify" data-arb-verify="${escHtml(r.key)}" aria-expanded="false">Verify: ${escHtml(verify)} <u>What to check ›</u></button>`) : ''}
             </article>`;
         }
         return `<div class="arbx-tr${r.prog ? ' is-progress' : ''}">
@@ -2887,9 +2907,10 @@ function fmtGameWhen(eventId, iso) {
                     <div class="arbx-sub">${grouped ? '' : escHtml(r.matchup) + ' · '}${escHtml(r.when || '')}</div></div>
                 ${arbLegHtml(r, 0)}${arbLegHtml(r, 1)}
                 <div class="arbx-profitcell">${arbProfitHtml(r)}</div>
-                <div class="arbx-found">${arbAgeHtml(r.age)}${verify ? `<span class="arbx-verify" title="${escHtml(verify)}">VERIFY</span>` : ''}</div>
+                <div class="arbx-found">${arbAgeHtml(r.age)}${verify ? `<button type="button" class="arbx-verify${ARB.verify === r.key ? ' is-on' : ''}" data-arb-verify="${escHtml(r.key)}" aria-expanded="${ARB.verify === r.key}" title="${escHtml(verify)}">VERIFY</button>` : ''}</div>
             </div>
             ${status ? `<div class="arbx-status ${status.cls}"><i></i>${escHtml(status.text)}</div>` : ''}
+            ${verify && ARB.verify === r.key ? arbVerifyNote(r, verify) : ''}
         </div>`;
     }
 
@@ -3144,6 +3165,20 @@ function fmtGameWhen(eventId, iso) {
             if (aset && ARB.alert) { const v = aset.dataset.val; ARB.alert.draft[aset.dataset.arbAlertSet] = /^\d+$/.test(v) ? parseInt(v, 10) : v; redraw(); return; }
             if (t.closest('[data-arb-alert-save]') && ARB.alert) { arbAlertCall({ op: 'set', min: ARB.alert.draft.min, channel: ARB.alert.draft.channel }).then(() => { ARB.pop = null; redraw(); }); return; }
             if (t.closest('[data-arb-alert-off]')) { arbAlertCall({ op: 'off' }).then(() => { ARB.pop = null; redraw(); }); return; }
+            const vb = t.closest('[data-arb-verify]');
+            if (vb) { ARB.verify = ARB.verify === vb.dataset.arbVerify ? null : vb.dataset.arbVerify; redraw(); return; }
+            const rl = t.closest('[data-arb-reload]');
+            if (rl) {
+                const key = rl.dataset.arbReload;
+                rl.disabled = true; rl.textContent = 'Reloading…';
+                arbLoad(container, sportKey).then(function () {
+                    ARB.reloaded[key] = Date.now();
+                    // If the arb is gone after the reload, say so instead of leaving the row to vanish silently.
+                    if (!arbFind(container, key)) { ARB.verify = null; arbToast(container, 'That arb has closed — the prices moved.'); }
+                    redraw();
+                });
+                return;
+            }
             const place = t.closest('[data-arb-place]');
             if (place) { e.preventDefault(); arbTogglePlace(container, sportKey, place.dataset.arbPlace, parseInt(place.dataset.leg, 10)); return; }
             const hedged = t.closest('[data-arb-hedged]');
