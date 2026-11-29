@@ -81,6 +81,25 @@
 
 </div><!-- .site-wrapper -->
 
+<script>
+/* Sideways-scrolling rows fade at whichever edge has more to scroll to (style.css: ":is(...).fade-r").
+   Covers rows the page builds later (game tabs, market chips) by re-checking after DOM changes. */
+(function () {
+    var SEL = '.league-tabs, .props-modes, .game-strip, .game-detail__cat-tabs, .pm-chips, .pmx-tabs, .lvt-games, .lvt-chips, .bvx-tabs, .bvx-markets, .cmx-tabs, .acx-nav, .mvx-chips, .aip-picks, .panel-view-toggle';
+    function upd(el) {
+        var max = el.scrollWidth - el.clientWidth;
+        el.classList.toggle('fade-l', max > 2 && el.scrollLeft > 2);
+        el.classList.toggle('fade-r', max > 2 && el.scrollLeft < max - 2);
+    }
+    var raf = 0;
+    function all() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; document.querySelectorAll(SEL).forEach(upd); }); }
+    document.addEventListener('scroll', function (e) { var t = e.target; if (t && t.matches && t.matches(SEL)) upd(t); }, { capture: true, passive: true });
+    new MutationObserver(all).observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('resize', all);
+    window.addEventListener('load', all);
+    all();
+}());
+</script>
 <?php wp_footer(); ?>
 </body>
 </html>
