@@ -11,7 +11,7 @@ get_header();
 
         <header class="legal-page__header">
             <h1 class="legal-page__title">Privacy Policy</h1>
-            <p class="legal-page__meta">Last updated: October 24, 2026</p>
+            <p class="legal-page__meta">Last updated: November 28, 2026</p>
         </header>
 
         <div class="legal-page__body">
@@ -34,7 +34,7 @@ get_header();
                 <h3>Push Notifications</h3>
                 <p>If you opt in to push notifications, we store a subscription token associated with your browser to deliver alerts. You can revoke this permission at any time through your browser settings.</p>
                 <h3>Cookies</h3>
-                <p>We use cookies and similar technologies to keep you logged in, remember your preferences, and analyze site traffic. Traffic analytics run through Google Tag Manager, which may set Google analytics cookies. We do not use third-party advertising cookies.</p>
+                <p>We use cookies and similar technologies to keep you logged in, remember your preferences, and analyze site traffic. Google Tag Manager loads Google Analytics, which counts visits, sign-ups and purchases, and Microsoft Clarity, which records clicks, scrolling and pointer movement with on-screen text masked, so we can see where the site is hard to use. Analytics never receive your name, email, or the questions you ask Ask AI. Visitors in the European Economic Area, the UK, Switzerland and Quebec aren't tracked with these cookies. You can opt out of Google Analytics with <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener">Google's opt-out add-on</a>. We do not use third-party advertising cookies.</p>
             </section>
 
             <section class="legal-section">
@@ -60,6 +60,7 @@ get_header();
                     <li><strong>Anthropic</strong> — generates Ask AI and AI Prop Analysis answers from the questions and data described above</li>
                     <li><strong>OpenAI</strong> — checks the names you give public collections for offensive language</li>
                     <li><strong>Google (Tag Manager and Analytics)</strong> — site traffic analytics</li>
+                    <li><strong>Microsoft Clarity</strong> — how visitors use the site (clicks, scrolling and pointer movement, with on-screen text masked)</li>
                     <li><strong>Browser push services</strong> (from Google, Apple or Mozilla, depending on your browser) — deliver push notifications you opt in to</li>
                     <li><strong>Hosting providers</strong> — server infrastructure and email delivery</li>
                 </ul>
