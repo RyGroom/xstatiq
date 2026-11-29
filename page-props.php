@@ -1716,6 +1716,9 @@ function fmtGameWhen(eventId, iso) {
         const activeCats = Object.entries(categories).filter(function ([catKey, cat]) {
             return cat.markets.some(m => props[m] && Object.keys(props[m]).length > 0);
         });
+        // Market → category tab, so a deep link with only ?market= can open the right tab.
+        detail._catOf = {};
+        activeCats.forEach(([catKey, cat]) => cat.markets.forEach(m => { detail._catOf[m] = catKey; }));
 
         if (activeCats.length === 0) {
             bodyEl.innerHTML = `
@@ -7245,7 +7248,8 @@ function fmtGameWhen(eventId, iso) {
         try { localStorage.setItem('statsight_active_sport', sport); } catch (e) {}
         const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
             .replace(/-/g, ' ').replace(/[^a-z0-9 ]/g, '').replace(/\b(jr|sr|ii|iii|iv)\s*$/, '').trim();
-        const want = norm(q.get('player')), market = q.get('market'), cat = q.get('cat');
+        const want = norm(q.get('player')), market = q.get('market'), base = (market || '').replace(/_alternate$/, '');
+        let cat = q.get('cat');
         const until = Date.now() + 15000;
         let step = 0;
         const tick = () => {
@@ -7254,17 +7258,24 @@ function fmtGameWhen(eventId, iso) {
                 const row = document.querySelector(`#panel-${CSS.escape(sport)} .game-row[data-event-id="${CSS.escape(eventId)}"]`);
                 if (row) { row.click(); step = 1; }
             } else if (step === 1) {
+                // No ?cat= (links from Arbitrage, Sharp Moves…): work the tab out from the market once the game has rendered.
+                const detail = document.querySelector(`.game-detail[data-event-id="${CSS.escape(eventId)}"]`);
+                if (!cat && market) {
+                    if (!detail?._catOf) { setTimeout(tick, 300); return; }
+                    cat = detail._catOf[market] || detail._catOf[base] || '';
+                }
                 // the tabs appear before their click handlers are attached, so click until the tab is actually active
-                const btn = cat && document.querySelector(`.game-detail[data-event-id="${CSS.escape(eventId)}"] .cat-tab-btn[data-cat="${CSS.escape(cat)}"]`);
+                const btn = cat && detail?.querySelector(`.cat-tab-btn[data-cat="${CSS.escape(cat)}"]`);
                 if (!cat) step = 2;
                 else if (btn) { if (btn.classList.contains('is-active')) step = 2; else btn.click(); }
 
             } else {
                 if (market) {                                       // one market table shows at a time
-                    const chip = document.querySelector(`.game-detail[data-event-id="${CSS.escape(eventId)}"] .pm-chip[data-market="${CSS.escape(market)}"]`);
+                    const scope = `.game-detail[data-event-id="${CSS.escape(eventId)}"] `;
+                    const chip = document.querySelector(`${scope}.pm-chip[data-market="${CSS.escape(market)}"]`) || document.querySelector(`${scope}.pm-chip[data-market="${CSS.escape(base)}"]`);
                     if (chip && !chip.classList.contains('is-on')) chip.click();
                 }
-                const rows = document.querySelectorAll(`tr[data-event-id="${CSS.escape(eventId)}"][data-player]${market ? `[data-market="${CSS.escape(market)}"]` : ''}`);
+                const rows = document.querySelectorAll(`tr[data-event-id="${CSS.escape(eventId)}"][data-player]${market ? `:is([data-market="${CSS.escape(market)}"], [data-market="${CSS.escape(base)}"])` : ''}`);
                 const hit = [...rows].find(r => r.offsetParent && norm(r.dataset.player) === want);
                 if (hit) {
                     hit.scrollIntoView({ block: 'center', behavior: 'smooth' });
