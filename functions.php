@@ -2648,19 +2648,12 @@ function statsight_ajax_community_profile(): void {
 }
 add_action( 'wp_ajax_statsight_community_profile', 'statsight_ajax_community_profile' );
 
-// ── SMTP configuration for wp_mail ───────────────────────────────────────
-add_filter( 'wp_mail_from',      fn() => defined( 'STATSIGHT_SMTP_USER' ) ? STATSIGHT_SMTP_USER : 'info@xstatiq.io' );
+// ── Outgoing mail ─────────────────────────────────────────────────────────
+// Sent by the WP Mail SMTP plugin (Postmark, set in wp-config.php), which
+// also sets the From address. Don't add a phpmailer_init here: it would run
+// after the plugin and override it (the old Gmail SMTP block did, and the
+// host blocks outside SMTP, so every email failed).
 add_filter( 'wp_mail_from_name', fn() => get_bloginfo( 'name' ) );
-
-add_action( 'phpmailer_init', function ( $phpmailer ): void {
-    $phpmailer->isSMTP();
-    $phpmailer->Host       = 'smtp.gmail.com';
-    $phpmailer->SMTPAuth   = true;
-    $phpmailer->Port       = 587;
-    $phpmailer->SMTPSecure = 'tls';
-    $phpmailer->Username   = defined( 'STATSIGHT_SMTP_USER' ) ? STATSIGHT_SMTP_USER : '';
-    $phpmailer->Password   = defined( 'STATSIGHT_SMTP_PASS' ) ? STATSIGHT_SMTP_PASS : '';
-} );
 
 // ── WooCommerce: remove privacy policy text from registration form ────────
 add_action( 'init', function (): void {
@@ -9382,7 +9375,7 @@ function statsight_webpush_send( string $endpoint, string $p256dh, string $auth,
     $parsed  = wp_parse_url( $endpoint );
     $aud     = $parsed['scheme'] . '://' . $parsed['host'];
     $exp     = time() + 12 * HOUR_IN_SECONDS;
-    $subject = 'mailto:' . ( defined( 'STATSIGHT_SMTP_USER' ) ? STATSIGHT_SMTP_USER : get_option( 'admin_email' ) );
+    $subject = 'mailto:' . get_option( 'admin_email' );
 
     $header        = statsight_base64url_encode( wp_json_encode( [ 'typ' => 'JWT', 'alg' => 'ES256' ] ) );
     $claims        = statsight_base64url_encode( wp_json_encode( [ 'aud' => $aud, 'exp' => $exp, 'sub' => $subject ] ) );
