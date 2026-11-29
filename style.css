@@ -3,7 +3,7 @@ Theme Name: xstatiq
 Theme URI: https://statsight.com/
 Author: Statsight
 Description: Sports prop aggregator — compare betting odds across FanDuel, Fanatics, Bet365, Caesars, and more.
-Version: 9.96
+Version: 9.97
 Text Domain: statsight
 */
 
@@ -12613,6 +12613,10 @@ a.cmx-pick__now:hover { color: #7aaaff; }
     .acx-layout { flex-direction: column; gap: 16px; }
     .acx-nav { position: static; width: 100%; flex-direction: row; gap: 4px; overflow-x: auto; padding-bottom: 4px; border-bottom: 1px solid #1c1f26; scrollbar-width: none; }
     .acx-nav::-webkit-scrollbar { display: none; }
+    /* fade whichever edge has more tabs past it (my-account.php sets fade-l / fade-r from the scroll position) */
+    .acx-nav.fade-r { mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%); -webkit-mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent 100%); }
+    .acx-nav.fade-l { mask-image: linear-gradient(to right, transparent 0, black 3rem); -webkit-mask-image: linear-gradient(to right, transparent 0, black 3rem); }
+    .acx-nav.fade-l.fade-r { mask-image: linear-gradient(to right, transparent 0, black 3rem, black calc(100% - 3rem), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, black 3rem, black calc(100% - 3rem), transparent 100%); }
 }
 
 /* cards */

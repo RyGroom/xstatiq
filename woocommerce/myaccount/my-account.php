@@ -131,7 +131,23 @@ $data = [
     function renderNav() {
         const badge = { notifications: SHARP ? S.rules.length + (S.alerts ? S.alerts.length : 0) : (S.alerts ? S.alerts.length : null), books: booksOn() };
         $('acx-nav').innerHTML = SECTIONS.map(([k, l]) => `<button type="button" class="acx-nav__item${S.sec === k ? ' is-on' : ''}" data-act="sec" data-v="${k}" aria-current="${S.sec === k ? 'page' : 'false'}">${l}${badge[k] != null ? `<span class="acx-mono">${badge[k]}</span>` : ''}</button>`).join('');
+        // Mobile: keep the open section's tab in view, then fade whichever edge has more tabs past it.
+        const nav = $('acx-nav'), on = nav.querySelector('.is-on');
+        if (on && nav.scrollWidth > nav.clientWidth) {
+            const r = on.getBoundingClientRect(), b = nav.getBoundingClientRect();
+            if (r.left < b.left) nav.scrollLeft += r.left - b.left - 24;
+            else if (r.right > b.right) nav.scrollLeft += r.right - b.right + 24;
+        }
+        navFade();
     }
+
+    function navFade() {
+        const el = $('acx-nav');
+        el.classList.toggle('fade-l', el.scrollLeft > 2);
+        el.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    }
+    $('acx-nav').addEventListener('scroll', navFade, { passive: true });
+    window.addEventListener('resize', navFade);
 
     // ── Plan & billing ───────────────────────────────────────────────────
     function renderBilling() {
