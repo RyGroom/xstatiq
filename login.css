@@ -140,28 +140,15 @@ body.login {
     transition: background 0.15s, border-color 0.15s;
 }
 
+/* Checked: a filled box with the tick drawn inside it, so it's always centred (it used to be a separate
+   absolutely-positioned mark that drifted off the box). */
 #loginform #rememberme:checked + label::before {
-    background: rgba(99, 179, 237, 0.15);
+    background: #2e7cf6 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
     border-color: #2e7cf6;
 }
 
-#loginform .forgetmenot label::after {
-    content: '';
-    position: absolute;
-    width: 4px;
-    height: 7px;
-    border: 2px solid #2e7cf6;
-    border-top: none;
-    border-left: none;
-    transform: rotate(45deg);
-    left: 6px;
-    top: 4px;
-    opacity: 0;
-    transition: opacity 0.15s;
-}
-
-#loginform #rememberme:checked + label::after {
-    opacity: 1;
+#loginform #rememberme:focus-visible + label::before {
+    box-shadow: 0 0 0 3px rgba(46, 124, 246, 0.25);
 }
 
 #loginform p.forgetmenot {
