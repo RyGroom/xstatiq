@@ -6839,7 +6839,10 @@ function fmtGameWhen(eventId, iso) {
         compareNameA.textContent = hasA ? compareSlots.a.player : '—';
         compareNameB.textContent = hasB ? compareSlots.b.player : '—';
         compareGoBtn.disabled    = !(hasA && hasB);
-        compareBar.hidden        = !(hasA || hasB);
+        // Only where players can be added: a pick exists and the active sport is on By Game
+        // (Market, Futures, Sharp Moves and Arbitrage have no compare buttons).
+        const activeView = document.querySelector('.league-panel.is-active')?.dataset.view || 'games';
+        compareBar.hidden        = !(hasA || hasB) || activeView !== 'games';
 
         // Highlight active compare buttons
         document.querySelectorAll('.compare-btn').forEach(function (btn) {
@@ -6849,6 +6852,11 @@ function fmtGameWhen(eventId, iso) {
             btn.classList.toggle('compare-btn--active', inA || inB);
         });
     }
+
+    // Re-check when the view or sport changes, so the bar hides on Arbitrage etc. and comes back on By Game.
+    // Only the sport panels themselves (no subtree): their data-view and is-active class.
+    const compareViewWatch = new MutationObserver(updateCompareBar);
+    document.querySelectorAll('.league-panel').forEach(p => compareViewWatch.observe(p, { attributes: true, attributeFilter: ['data-view', 'class'] }));
 
     // Delegated click on compare buttons
     document.addEventListener('click', function (e) {
