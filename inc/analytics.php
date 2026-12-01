@@ -9,8 +9,15 @@
  * needs no code. The event names below are a contract with the container
  * (see the CoWork analytics brief): don't rename them alone.
  *
- * Consent defaults are set before GTM loads: denied where the law needs a
- * banner (EEA, UK, Switzerland, Quebec), granted everywhere else.
+ * Consent: every visitor starts denied, everywhere. The CookieYes banner
+ * loads right after the defaults and before GTM, and grants analytics only
+ * when the visitor accepts. Its site key goes in wp-config.php:
+ *
+ *   define( 'STATSIGHT_COOKIEYES_ID', '<key from CookieYes>' );
+ *
+ * Without it there's no banner, so nothing is ever granted. In the GTM
+ * container every tag also requires analytics_storage consent, so nothing
+ * is sent before Accept, not even Google's cookieless pings.
  *
  * GTM isn't loaded:
  *  - for admins, so their own visits aren't counted (add ?gtm_debug=x, as
@@ -41,6 +48,16 @@ function statsight_gtm_id(): string {
     $id      = defined( 'STATSIGHT_GTM_ID' ) ? (string) STATSIGHT_GTM_ID : $default;
 
     return preg_match( '/^GTM-[A-Z0-9]+$/', $id ) ? $id : '';
+}
+
+/** The CookieYes banner script, or '' when its key isn't set. */
+function statsight_cookieyes_tag(): string {
+    $key = defined( 'STATSIGHT_COOKIEYES_ID' ) ? (string) STATSIGHT_COOKIEYES_ID : '';
+    if ( ! preg_match( '/^[A-Za-z0-9]+$/', $key ) ) {
+        return '';
+    }
+
+    return '<script id="cookieyes" type="text/javascript" src="https://cdn-cookieyes.com/client_data/' . $key . '/script.js"></script>' . "\n";
 }
 
 function statsight_should_tag(): bool {
@@ -155,14 +172,14 @@ function statsight_analytics_cart_ecommerce(): array {
 function statsight_gtm_head(): void {
     if ( ! statsight_should_tag() ) return;
 
-    $regions = [ 'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE', 'IS', 'LI', 'NO', 'GB', 'CH', 'CA-QC' ];
-    $denied  = [ 'ad_storage' => 'denied', 'ad_user_data' => 'denied', 'ad_personalization' => 'denied', 'analytics_storage' => 'denied', 'region' => $regions ];
-    $granted = [ 'ad_storage' => 'granted', 'ad_user_data' => 'granted', 'ad_personalization' => 'granted', 'analytics_storage' => 'granted' ];
+    $denied = [ 'ad_storage' => 'denied', 'ad_user_data' => 'denied', 'ad_personalization' => 'denied', 'analytics_storage' => 'denied', 'wait_for_update' => 500 ];
 
     echo "<script>\n";
     echo "window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}\n";
     echo "gtag('consent','default'," . wp_json_encode( $denied ) . ");\n";
-    echo "gtag('consent','default'," . wp_json_encode( $granted ) . ");\n";
+    echo "</script>\n";
+    echo statsight_cookieyes_tag(); // phpcs:ignore WordPress.Security.EscapeOutput -- built from a validated key
+    echo "<script>\n";
     foreach ( statsight_analytics_entries() as $entry ) {
         echo 'dataLayer.push(' . wp_json_encode( $entry ) . ");\n";
     }
