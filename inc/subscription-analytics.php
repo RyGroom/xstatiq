@@ -14,8 +14,10 @@
  * Checkout saves the visitor's GA client and session IDs (the _ga cookies)
  * on the order; later events find them through the subscription's parent
  * order, and carry that session ID so GA4 credits the visit that brought the
- * customer. No _ga cookie (blocked, or not set where consent is denied) means
- * nothing is sent. Nothing personal is sent: no email or name, and the
+ * customer. Only when the cookie banner's analytics choice is Accept at
+ * checkout (a _ga cookie alone isn't enough: it can be older than the
+ * banner); ad consent is sent as that same banner choice. Otherwise
+ * nothing is saved and nothing is sent. Nothing personal is sent: no email or name, and the
  * user is the same opaque hash the page data layer uses (inc/analytics.php).
  *
  * Off until wp-config.php has the stream's Measurement Protocol API secret:
@@ -30,6 +32,7 @@ defined( 'ABSPATH' ) || exit;
 
 const STATSIGHT_GA_CLIENT_META  = '_statsight_ga_client_id';
 const STATSIGHT_GA_SESSION_META = '_statsight_ga_session_id';
+const STATSIGHT_GA_ADS_META     = '_statsight_ga_ads_consent';
 
 function statsight_ga4_measurement_id(): string {
     $id = defined( 'STATSIGHT_GA4_MEASUREMENT_ID' ) ? (string) STATSIGHT_GA4_MEASUREMENT_ID : 'G-YRLXJLDE2S';
@@ -39,6 +42,26 @@ function statsight_ga4_measurement_id(): string {
 
 function statsight_ga4_api_secret(): string {
     return defined( 'STATSIGHT_GA4_API_SECRET' ) ? trim( (string) STATSIGHT_GA4_API_SECRET ) : '';
+}
+
+/**
+ * The visitor's cookie banner choice (CookieYes' cookieyes-consent cookie,
+ * e.g. "consent:yes,analytics:yes,advertisement:no,…"). No cookie: neither.
+ *
+ * @return array{analytics: bool, ads: bool}
+ */
+function statsight_cookieyes_choice(): array {
+    $raw    = isset( $_COOKIE['cookieyes-consent'] ) ? (string) wp_unslash( $_COOKIE['cookieyes-consent'] ) : '';
+    $choice = [];
+    foreach ( explode( ',', rawurldecode( $raw ) ) as $pair ) {
+        $parts = array_pad( explode( ':', $pair, 2 ), 2, '' );
+        $choice[ trim( $parts[0] ) ] = trim( $parts[1] );
+    }
+
+    return [
+        'analytics' => ( $choice['analytics'] ?? '' ) === 'yes',
+        'ads'       => ( $choice['advertisement'] ?? '' ) === 'yes',
+    ];
 }
 
 /**
@@ -69,11 +92,16 @@ function statsight_ga_save_ids_on_order( $order ): void {
     if ( ! $order || $order->get_meta( STATSIGHT_GA_CLIENT_META ) ) {
         return;
     }
+    $choice = statsight_cookieyes_choice();
+    if ( ! $choice['analytics'] ) {
+        return;
+    }
     $ids = statsight_ga_ids_from_cookies();
     if ( empty( $ids['client_id'] ) ) {
         return;
     }
     $order->update_meta_data( STATSIGHT_GA_CLIENT_META, $ids['client_id'] );
+    $order->update_meta_data( STATSIGHT_GA_ADS_META, $choice['ads'] ? 'yes' : 'no' );
     if ( ! empty( $ids['session_id'] ) ) {
         $order->update_meta_data( STATSIGHT_GA_SESSION_META, $ids['session_id'] );
     }
@@ -90,6 +118,7 @@ function statsight_ga4_send( WC_Order $order, string $event, array $params ): bo
     if ( $measurement === '' || $secret === '' || $client === '' ) {
         return false;
     }
+    $ads     = $order->get_meta( STATSIGHT_GA_ADS_META ) === 'yes' ? 'GRANTED' : 'DENIED';
     $session = (string) $order->get_meta( STATSIGHT_GA_SESSION_META );
     if ( $session !== '' ) {
         $params['session_id'] = $session;
@@ -102,8 +131,8 @@ function statsight_ga4_send( WC_Order $order, string $event, array $params ): bo
             'headers' => [ 'Content-Type' => 'application/json' ],
             'body'    => wp_json_encode( [
                 'client_id' => $client,
-                // A _ga cookie only exists where consent was granted (see inc/analytics.php).
-                'consent'   => [ 'ad_user_data' => 'GRANTED', 'ad_personalization' => 'GRANTED' ],
+                // The ad choice made in the banner at checkout (unknown: denied).
+                'consent'   => array_fill_keys( [ 'ad_user_data', 'ad_personalization' ], $ads ),
                 'events'    => [ [ 'name' => $event, 'params' => $params ] ],
             ] + ( $order->get_customer_id() ? [ 'user_id' => statsight_analytics_user_hash( (int) $order->get_customer_id() ) ] : [] ) ),
         ]
