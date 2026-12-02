@@ -80,7 +80,7 @@ function statsight_cookieyes_style(): string {
 .cky-switch input{background-color:#3a3f4a!important}
 .cky-switch input:checked{background-color:#2e7cf6!important}
 .cky-horizontal-separator,.cky-accordion{border-color:#22262f!important}
-.cky-btn-close img{filter:invert(1)}
+.cky-btn-close img{filter:invert(1) brightness(2)!important}
 .cky-chevron-right{border-color:#f0f2f7!important}
 .cky-footer-shadow{background:linear-gradient(180deg,rgba(17,19,24,0) 0%,#111318 100%)!important}
 .cky-btn-revisit-wrapper{background-color:#2e7cf6!important}
