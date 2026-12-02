@@ -57,7 +57,35 @@ function statsight_cookieyes_tag(): string {
         return '';
     }
 
-    return '<script id="cookieyes" type="text/javascript" src="https://cdn-cookieyes.com/client_data/' . $key . '/script.js"></script>' . "\n";
+    return '<script id="cookieyes" type="text/javascript" src="https://cdn-cookieyes.com/client_data/' . $key . '/script.js"></script>' . "\n" . statsight_cookieyes_style();
+}
+
+/**
+ * The banner in the site's colors. CookieYes' free plan only offers its
+ * own color themes, and its banner is plain page markup with inline
+ * colors, so these override them. Accept and Reject stay equal.
+ */
+function statsight_cookieyes_style(): string {
+    return '<style id="cky-brand">' . <<<'CSS'
+.cky-consent-bar,.cky-preference-center{background-color:#111318!important;border:1px solid #22262f!important;border-radius:8px!important;color:#f0f2f7!important;font-family:'Inter',system-ui,-apple-system,sans-serif!important}
+.cky-preference-header,.cky-footer-wrapper,.cky-prefrence-btn-wrapper,.cky-preference-body-wrapper{border-color:#22262f!important;background-color:#111318!important}
+.cky-title,.cky-notice-des,.cky-notice-des p,.cky-preference-title,.cky-preference-content-wrapper,.cky-accordion-btn,.cky-accordion-header-des,.cky-accordion-header-des p,.cky-audit-table,.cky-audit-table *,[data-cky-tag="powered-by"]{color:#f0f2f7!important}
+.cky-notice-des a,.cky-preference-content-wrapper a,.cky-show-desc-btn,.cky-show-desc-btn:hover{color:#2e7cf6!important}
+.cky-btn{border-radius:8px!important;font-family:'Inter',system-ui,-apple-system,sans-serif!important}
+.cky-btn-accept,.cky-btn-reject{background-color:#2e7cf6!important;border-color:#2e7cf6!important;color:#ffffff!important;opacity:1!important}
+.cky-btn-accept:hover,.cky-btn-reject:hover{background-color:#1f6be0!important;border-color:#1f6be0!important}
+.cky-btn-customize,.cky-btn-preferences{background-color:transparent!important;border-color:#f0f2f7!important;color:#f0f2f7!important;opacity:1!important}
+.cky-btn-customize:hover,.cky-btn-preferences:hover{background-color:#1a1d24!important}
+.cky-audit-table{background-color:#1a1d24!important;border-color:#22262f!important}
+.cky-switch input{background-color:#3a3f4a!important}
+.cky-switch input:checked{background-color:#2e7cf6!important}
+.cky-horizontal-separator,.cky-accordion{border-color:#22262f!important}
+.cky-btn-close img{filter:invert(1)}
+.cky-chevron-right{border-color:#f0f2f7!important}
+.cky-footer-shadow{background:linear-gradient(180deg,rgba(17,19,24,0) 0%,#111318 100%)!important}
+.cky-btn-revisit-wrapper{background-color:#2e7cf6!important}
+CSS
+        . "</style>\n";
 }
 
 function statsight_should_tag(): bool {
