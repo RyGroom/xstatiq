@@ -14,11 +14,14 @@
 
 defined( 'ABSPATH' ) || exit;
 
-const STATSIGHT_ASK_MODEL       = 'claude-opus-5-5';
+const STATSIGHT_ASK_MODEL       = 'claude-sonnet-5-5';   // half Opus's price; swap back to 'claude-opus-5-5' if answers slip
 const STATSIGHT_ASK_MAX_LEN     = 400;
 const STATSIGHT_ASK_TOOL_ROUNDS = 6;
 const STATSIGHT_ASK_PER_HOUR    = 12;    // per user (admins exempt)
-const STATSIGHT_ASK_PER_DAY     = 300;   // whole site: keeps the Anthropic bill bounded
+const STATSIGHT_ASK_PER_USER_DAY = [ 'pro' => 10, 'sharp' => 30 ];   // per user per day, by plan (admins exempt)
+const STATSIGHT_ASK_PER_DAY     = 1500;  // whole site: a backstop so a runaway day can't run up the Anthropic bill
+/** Anthropic list prices, $ per million tokens, for the usage log's cost estimate. Keep in step with STATSIGHT_ASK_MODEL. */
+const STATSIGHT_ASK_PRICES      = [ 'in' => 2.00, 'out' => 10.00, 'cache_read' => 0.10, 'cache_write' => 2.50 ];
 const STATSIGHT_ASK_CACHE_SECS  = 600;   // the same question on the same tab within 10 minutes reuses the answer
 const STATSIGHT_ASK_ENGINE      = [ 'nba', 'nfl', 'mlb' ];   // sports with engine game logs and projections
 
@@ -1303,7 +1306,11 @@ function statsight_ask_call( array $messages ) {
         'body'    => wp_json_encode( [
             'model'         => STATSIGHT_ASK_MODEL,
             'max_tokens'    => 16000,
-            'system'        => STATSIGHT_ASK_SYSTEM,
+            // Caching: the instructions and tools are the same for every question, so they're cached once and read
+            // back at a twentieth of the price (marker on the system block); the top-level marker also caches each
+            // question's growing tool-call history between its rounds. Nothing dated goes in system or tools.
+            'system'        => [ [ 'type' => 'text', 'text' => STATSIGHT_ASK_SYSTEM, 'cache_control' => [ 'type' => 'ephemeral' ] ] ],
+            'cache_control' => [ 'type' => 'ephemeral' ],
             'tools'         => statsight_ask_tools(),
             'messages'      => $messages,
             'thinking'      => [ 'type' => 'adaptive' ],
@@ -1319,8 +1326,79 @@ function statsight_ask_call( array $messages ) {
         error_log( '[Statsight Ask] API ' . wp_remote_retrieve_response_code( $response ) . ': ' . substr( wp_remote_retrieve_body( $response ), 0, 500 ) );
         return new WP_Error( 'ask_api', 'The analyst is unavailable right now.' );
     }
+    statsight_ask_log( [
+        'calls'       => 1,
+        'in'          => (int) ( $data->usage->input_tokens ?? 0 ),
+        'out'         => (int) ( $data->usage->output_tokens ?? 0 ),
+        'cache_read'  => (int) ( $data->usage->cache_read_input_tokens ?? 0 ),
+        'cache_write' => (int) ( $data->usage->cache_creation_input_tokens ?? 0 ),
+    ] );
     return $data;
 }
+
+/**
+ * Add to today's Ask AI usage totals (Eastern date): questions, model calls and tokens by kind. Keeps 60 days in
+ * the option statsight_ask_usage; the dashboard widget reads it.
+ */
+function statsight_ask_log( array $add ): void {
+    $day = ( new DateTime( 'now', new DateTimeZone( 'America/New_York' ) ) )->format( 'Y-m-d' );
+    $log = get_option( 'statsight_ask_usage', [] );
+    $log = is_array( $log ) ? $log : [];
+    foreach ( $add as $k => $v ) {
+        $log[ $day ][ $k ] = ( $log[ $day ][ $k ] ?? 0 ) + $v;
+    }
+    ksort( $log );
+    update_option( 'statsight_ask_usage', array_slice( $log, -60, null, true ), false );
+}
+
+/** Estimated dollar cost of one day's (or any) usage totals, at STATSIGHT_ASK_PRICES. */
+function statsight_ask_cost( array $u ): float {
+    $cost = 0.0;
+    foreach ( STATSIGHT_ASK_PRICES as $k => $per_m ) {
+        $cost += ( $u[ $k ] ?? 0 ) * $per_m / 1e6;
+    }
+    return $cost;
+}
+
+/** Admin dashboard widget: Ask AI questions, tokens and estimated cost, today and over the last 7 and 30 days. */
+add_action( 'wp_dashboard_setup', function (): void {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    wp_add_dashboard_widget( 'statsight_ask_usage_widget', 'Ask AI usage (estimated cost)', function (): void {
+        $log   = get_option( 'statsight_ask_usage', [] );
+        $log   = is_array( $log ) ? $log : [];
+        $today = ( new DateTime( 'now', new DateTimeZone( 'America/New_York' ) ) );
+        $sum   = function ( int $days ) use ( $log, $today ): array {
+            $from = ( clone $today )->modify( '-' . ( $days - 1 ) . ' days' )->format( 'Y-m-d' );
+            $t    = [];
+            foreach ( $log as $d => $u ) {
+                if ( $d >= $from ) {
+                    foreach ( $u as $k => $v ) {
+                        $t[ $k ] = ( $t[ $k ] ?? 0 ) + $v;
+                    }
+                }
+            }
+            return $t;
+        };
+        echo '<table style="width:100%;border-collapse:collapse;font-size:13px;"><tr style="text-align:left;color:#666;">'
+           . '<th style="padding:4px 0;">Period</th><th>Questions</th><th>Per question</th><th>Cost</th></tr>';
+        foreach ( [ 'Today' => 1, 'Last 7 days' => 7, 'Last 30 days' => 30 ] as $label => $days ) {
+            $u    = $sum( $days );
+            $q    = (int) ( $u['questions'] ?? 0 );
+            $cost = statsight_ask_cost( $u );
+            printf( '<tr><td style="padding:4px 0;">%s</td><td>%d</td><td>%s</td><td><strong>$%s</strong></td></tr>',
+                esc_html( $label ), $q, $q ? '$' . number_format( $cost / $q, 3 ) : '–', number_format( $cost, 2 ) );
+        }
+        $u    = $sum( 30 );
+        $read = (int) ( $u['cache_read'] ?? 0 );
+        $all  = $read + (int) ( $u['in'] ?? 0 ) + (int) ( $u['cache_write'] ?? 0 );
+        echo '</table><p style="color:#666;margin:8px 0 0;">Model: ' . esc_html( STATSIGHT_ASK_MODEL )
+           . ( $all ? ' · ' . round( 100 * $read / $all ) . '% of input served from cache (30 days)' : '' )
+           . '. Repeat questions answered from the 10-minute answer cache cost nothing and aren\'t counted. '
+           . 'Estimate from list prices; the Anthropic Console has the exact bill.</p>';
+    } );
+} );
 
 /**
  * Answer one question. Returns [ 'ok' => true, 'answer' => string, 'tools' => string[] ] or [ 'ok' => false, 'error' => string ].
@@ -1365,8 +1443,18 @@ function statsight_ask_answer( string $question, string $sport = '' ): array {
 }
 
 /**
- * AJAX: POST question, sport. Pro plan and up; rate-limited per user per hour and site-wide per day; identical
- * questions on the same tab are cached for 10 minutes.
+ * The current user's Ask AI allowance for today: [ questions allowed, questions used, transient key ]. Counted on
+ * the Eastern date, so it resets at midnight ET for US users.
+ */
+function statsight_ask_allowance(): array {
+    $allowed = STATSIGHT_ASK_PER_USER_DAY[ statsight_get_user_plan() ] ?? 0;
+    $key     = 'statsight_ask_ud_' . md5( get_current_user_id() . '|' . ( new DateTime( 'now', new DateTimeZone( 'America/New_York' ) ) )->format( 'Ymd' ) );
+    return [ $allowed, (int) get_transient( $key ), $key ];
+}
+
+/**
+ * AJAX: POST question, sport. Pro plan and up; a daily allowance per user by plan, rate-limited per user per hour
+ * and site-wide per day; identical questions on the same tab are cached for 10 minutes (and don't count).
  */
 function statsight_ajax_ask_ai(): void {
     check_ajax_referer( 'statsight_events', 'nonce' );
@@ -1393,24 +1481,38 @@ function statsight_ajax_ask_ai(): void {
     if ( $day >= STATSIGHT_ASK_PER_DAY ) {
         wp_send_json_error( [ 'message' => 'The analyst has answered its limit for today. Try again tomorrow.' ], 429 );
     }
+    $left = null;   // questions this user has left today, for the page; null = no daily limit (admins)
     if ( ! current_user_can( 'manage_options' ) ) {
+        [ $allowance, $uday, $uday_key ] = statsight_ask_allowance();
+        $plan = statsight_get_user_plan();
+        if ( $uday >= $allowance ) {
+            wp_send_json_error( [ 'message' => "You've used today's $allowance questions. They reset at midnight Eastern."
+                . ( $plan === 'pro' ? ' Sharp includes ' . STATSIGHT_ASK_PER_USER_DAY['sharp'] . ' a day.' : '' ),
+                'limit' => 'day', 'upgrade' => $plan === 'pro' ], 429 );
+        }
         $hour_key = 'statsight_ask_h_' . md5( get_current_user_id() . gmdate( 'YmdH' ) );
         $used     = (int) get_transient( $hour_key );
         if ( $used >= STATSIGHT_ASK_PER_HOUR ) {
             wp_send_json_error( [ 'message' => "That's a lot of questions for one hour. Try again a little later." ], 429 );
         }
         set_transient( $hour_key, $used + 1, HOUR_IN_SECONDS );
+        set_transient( $uday_key, $uday + 1, DAY_IN_SECONDS + HOUR_IN_SECONDS );
+        $left = max( 0, $allowance - $uday - 1 );
     }
     set_transient( $day_key, $day + 1, DAY_IN_SECONDS );
+    statsight_ask_log( [ 'questions' => 1 ] );
 
     set_time_limit( 300 );   // up to 7 model calls; nearly all of it is waiting on the API
     $data = statsight_ask_answer( $question, $sport );
     if ( empty( $data['ok'] ) ) {
+        if ( isset( $uday_key ) ) {   // no answer, so give the question back
+            set_transient( $uday_key, max( 0, (int) get_transient( $uday_key ) - 1 ), DAY_IN_SECONDS + HOUR_IN_SECONDS );
+        }
         wp_send_json_error( [ 'message' => $data['error'] ?? "The analyst couldn't answer that." ], 503 );
     }
     $resp = [ 'answer' => $data['answer'], 'tools' => array_values( array_unique( $data['tools'] ) ), 'sport' => $sport ];
     set_transient( $cache_key, $resp, STATSIGHT_ASK_CACHE_SECS );
-    wp_send_json_success( $resp );
+    wp_send_json_success( $resp + ( $left === null ? [] : [ 'left' => $left ] ) );
 }
 add_action( 'wp_ajax_statsight_ask_ai', 'statsight_ajax_ask_ai' );
 

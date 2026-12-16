@@ -44,7 +44,15 @@ get_header();
                 </button>
             </div>
         </div>
-        <div class="ask-box__meta"><span id="ask-count">0 / 400</span><span>Sports only &middot; answers come from our data, not guarantees</span></div>
+        <?php
+        // Questions left today (admins have no daily limit, so nothing is shown for them).
+        $ask_left = null;
+        if ( ! current_user_can( 'manage_options' ) ) {
+            [ $ask_allowed, $ask_used ] = statsight_ask_allowance();
+            $ask_left = max( 0, $ask_allowed - $ask_used );
+        }
+        ?>
+        <div class="ask-box__meta"><span id="ask-count">0 / 400</span><span><?php if ( null !== $ask_left ) : ?><span id="ask-left"><?php echo (int) $ask_left; ?> left today</span> &middot; <?php endif; ?>Sports only &middot; answers come from our data, not guarantees</span></div>
     </form>
 
     <div class="ask-chips" id="ask-chips" aria-label="Example questions"></div>
@@ -182,7 +190,10 @@ var statsightAsk = {
                 body: new URLSearchParams({ action: 'statsight_ask_ai', nonce: statsightAsk.nonce, question, sport }),
             });
             const json = await res.json().catch(() => ({}));
+            const leftEl = document.getElementById('ask-left');
+            if (leftEl && json.data?.limit === 'day') leftEl.textContent = '0 left today';
             if (!json.success) throw new Error(json.data?.message || 'The analyst is unavailable right now.');
+            if (leftEl && typeof json.data.left === 'number') leftEl.textContent = json.data.left + ' left today';
             const used = [...new Set((json.data.tools || []).map(t => SOURCE[t]).filter(Boolean))];
             html = `<div class="ask-card__body">${md(json.data.answer)}</div>${used.length
                 ? `<p class="ask-card__src">Looked at ${used.map(u => `<span>${esc(u)}</span>`).join('')}</p>` : ''}`;

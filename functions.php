@@ -615,7 +615,7 @@ function statsight_plan_features(): array {
                 'Odds history charts',
                 'Best Value finder &amp; Market view',
                 'Live Tracker: live players vs their lines',
-                'AI prop analysis &amp; Ask AI',
+                'AI prop analysis &amp; Ask AI (10 questions a day)',
                 'Target-odds alerts on any prop',
             ],
             'locked'   => [
@@ -628,6 +628,7 @@ function statsight_plan_features(): array {
         'sharp' => [
             'included' => [
                 'Everything in Pro',
+                'Ask AI: 30 questions a day',
                 'Arbitrage finder',
                 'Sharp line-move view',
                 'Watchlist &amp; bet tracker',
